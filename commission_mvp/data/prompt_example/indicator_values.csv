@@ -1,0 +1,4 @@
+indicator_id,year,value,kind,source,locator,verification
+wage_gap,2021,21.7,actual,Текст ТЗ v1 от 27.11.2026,CONTEXT,не проверено
+wage_gap,2025,28.2,actual,Текст ТЗ v1 от 27.11.2026,CONTEXT,не проверено
+wage_gap,2025,22.4,official,Текст ТЗ v1 от 27.11.2026,CONTEXT,не проверено

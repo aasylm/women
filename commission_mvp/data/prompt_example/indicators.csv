@@ -1,0 +1,2 @@
+id,name,direction,unit,category,kind,frequency_months,source,base_year
+wage_gap,Разрыв в среднемесячной оплате труда женщин и мужчин,lower,%,Экономика,result,12,Текст ТЗ v1 от 27.11.2026 — без сверки с первоисточником,2021

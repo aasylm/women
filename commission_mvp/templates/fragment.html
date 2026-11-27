@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<a href="{{url_for('knowledge')}}">← База знаний</a><h1>{{f.title}}</h1><p>{{f.locator}} · редакция {{f.revision}} · фрагмент {{f.id}}</p>{% if f.url %}<a href="{{f.url}}" rel="noopener noreferrer">Первоисточник</a>{% endif %}<article><pre>{{f.text}}</pre></article>{% endblock %}
