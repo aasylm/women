@@ -71,9 +71,13 @@ def save(path,j,stage,cp,state='running',result=None,error=None):
         cur=c.execute("UPDATE jobs SET stage=?,checkpoint=?,state=?,result=COALESCE(?,result),error=?,lease=?,updated=? WHERE id=? AND token=? AND state='running'",(stage,dump(cp),state,dump(result) if result is not None else None,error,time.time()+180,time.time(),j['id'],j['token']))
         if cur.rowcount!=1:raise InterruptedError('Задание отменено или передано другому worker.')
         c.execute('INSERT INTO events(job_id,stage,detail,at) VALUES(?,?,?,?)',(j['id'],stage,state,time.time()))
+HIDDEN_OWNERS=('__scheduler__','__evaluation__')
 def action(path,owner,jid,op,reviewer=False):
     with connect(path) as c:
-        c.execute('BEGIN IMMEDIATE');j=c.execute('SELECT * FROM jobs WHERE id=? AND owner=?',(jid,owner)).fetchone()
+        c.execute('BEGIN IMMEDIATE')
+        # Cancel/resume: only the author. Approve: the National Commission for any research job.
+        if op=='approve' and reviewer:j=c.execute("SELECT * FROM jobs WHERE id=? AND kind='research'",(jid,)).fetchone()
+        else:j=c.execute('SELECT * FROM jobs WHERE id=? AND owner=?',(jid,owner)).fetchone()
         if not j:raise PermissionError('Нет доступа к исследованию.')
         if op=='cancel' and j['state'] in ('queued','running'):c.execute("UPDATE jobs SET state='cancelled',updated=? WHERE id=?",(time.time(),jid))
         elif op=='resume' and j['state'] in ('cancelled','failed','partial'):
@@ -85,10 +89,18 @@ def action(path,owner,jid,op,reviewer=False):
             c.execute("UPDATE jobs SET state='queued',attempts=0,error=NULL,checkpoint=?,updated=? WHERE id=?",(dump(cp),time.time(),jid))
         elif op=='approve' and reviewer and j['state']=='ready':c.execute("UPDATE jobs SET state='approved',approved_at=?,updated=? WHERE id=?",(time.time(),time.time(),jid))
         else:raise ValueError('Действие недоступно для текущего статуса.')
-def jobs(path,owner):
-    with connect(path) as c:return [dict(r) for r in c.execute('SELECT id,kind,question,state,stage,created,updated,error FROM jobs WHERE owner=? ORDER BY created DESC LIMIT 100',(owner,))]
-def job(path,owner,jid):
+def jobs(path,owner,everyone=False,limit=100):
+    """Own jobs; with everyone=True (National Commission) also research of all users.
+    Research runs only on open data with the author's consent, so sharing it upward is safe."""
+    cols='id,owner,kind,question,state,stage,created,updated,error'
+    with connect(path) as c:
+        if everyone:
+            q=f"SELECT {cols} FROM jobs WHERE owner=? OR (kind='research' AND owner NOT IN (?,?)) ORDER BY created DESC LIMIT ?"
+            return [dict(r) for r in c.execute(q,(owner,*HIDDEN_OWNERS,limit))]
+        return [dict(r) for r in c.execute(f'SELECT {cols} FROM jobs WHERE owner=? ORDER BY created DESC LIMIT ?',(owner,limit))]
+def job(path,owner,jid,everyone=False):
     with connect(path) as c:
         r=c.execute('SELECT * FROM jobs WHERE id=? AND owner=?',(jid,owner)).fetchone()
+        if not r and everyone:r=c.execute("SELECT * FROM jobs WHERE id=? AND kind='research'",(jid,)).fetchone()
         if not r:raise PermissionError('Нет доступа к исследованию.')
         d=dict(r);d['result']=json.loads(d['result']) if d['result'] else None;d.pop('token',None);d.pop('checkpoint',None);return d

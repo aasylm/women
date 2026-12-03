@@ -18,8 +18,8 @@ def build(path,env,actor,scope,national,form):
         # Current data snapshots never silently overwrite historical project data.
         d=store.data();d['corpus']=[] if os.getenv('PUBLIC_PROJECT_CORPUS_ENABLED','1')!='1' else [x for x in d['corpus'] if 'synthetic' not in x['id'] and x.get('kind')!='synthetic'];return dict(project=d,observations=obs,sources=status,documents=docs,releases=releases,catalogs=sources.CATALOGS,signals=analytics.signals(obs),available=bool(os.getenv('GROQ_API_KEY')) and os.getenv('PUBLIC_AI_ENABLED','1')=='1')
     async def data(r):return JSONResponse(await run_in_threadpool(snapshot_data))
-    async def list_jobs(r):return JSONResponse(await run_in_threadpool(store.jobs,path,actor(r)))
-    async def detail(r):return JSONResponse(await run_in_threadpool(store.job,path,actor(r),r.path_params['id']))
+    async def list_jobs(r):return JSONResponse(await run_in_threadpool(store.jobs,path,actor(r),scope(r)==national))
+    async def detail(r):return JSONResponse(await run_in_threadpool(store.job,path,actor(r),r.path_params['id'],scope(r)==national))
     async def create(r):
         f=await form(r);kind=str(f.get('kind','research'));q=str(f.get('question',''))
         if kind=='sync':
@@ -30,6 +30,10 @@ def build(path,env,actor,scope,national,form):
             if f.get('consent')!='1':raise ValueError('Подтвердите, что вопрос не содержит закрытой информации.')
         else:raise ValueError('Неизвестный вид задачи.')
         jid=await run_in_threadpool(store.enqueue,path,actor(r),kind,q)
+        if f.get('back')=='assistant':
+            # Started from the cabinet assistant: stay there; the study list shows its progress.
+            r.session['message']='Вопрос передан ИИ-исследователю. Ход и результат — в блоке «Исследования ИИ».'
+            return RedirectResponse('/assistant',303)
         return RedirectResponse('/atlas?study='+jid+'#research',303)
     async def change(r):
         f=await form(r);await run_in_threadpool(store.action,path,actor(r),r.path_params['id'],str(f.get('action')),scope(r)==national);return RedirectResponse('/atlas?study='+r.path_params['id']+'#research',303)

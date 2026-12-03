@@ -135,6 +135,20 @@ def create_app(database=None, *, test_mode=False):
     from intelligence.routes import build as intel_routes
     intel_path=Path(os.environ['INTEL_DB_PATH']) if database is None and 'INTEL_DB_PATH' in os.environ else intel_store.location(path)
     intel_store.setup(intel_path)
+    from intelligence.data import DataView, resolve_territory
+    from intelligence.tools import LABELS as INTEL_LABELS, fmt as intel_fmt
+    # The cabinet shows the same AI studies and official BNS data as the atlas (one portal, not two).
+    OFFICIAL=('bns_gap','bns_wage_f','bns_wage_m','bns_wage','bns_unemployment_f','bns_unemployment_m','bns_workforce')
+    def studies(r,limit=8):
+        return [j for j in intel_store.jobs(intel_path,actor(r),scope(r)==p.NATIONAL,limit=40) if j['kind']=='research'][:limit]
+    def official(r):
+        data=DataView(intel_path);region=None if scope(r)==p.NATIONAL else resolve_territory(scope(r));out=[]
+        for ind in OFFICIAL:
+            year=data.latest_year(ind,'РК')
+            if year is None:continue
+            rk=data.get(ind,'РК',year);own=data.get(ind,region,year) if region else None
+            out.append(dict(id=ind,name=INTEL_LABELS[ind],year=year,unit=rk.unit,rk=intel_fmt(rk.value,rk.unit),region=intel_fmt(own.value,own.unit) if own else None,url=rk.url))
+        return out
     def scope(r):return r.session.get('scope',p.NATIONAL) if test_mode else r.state.user['territory']
     def actor(r):return r.session.get('user','test') if test_mode else r.state.user['username']
     def thread_for(c,r,id):
@@ -210,7 +224,7 @@ def create_app(database=None, *, test_mode=False):
                 sums=[p.plan_summary(c,x['id']) for x in plans]; g=goal_list(c,r);local=next((x for x in p.region_table(c)['rows'] if x['cells'][0]==s),None)
                 wage=next(x for x in dashboard(c) if x['id']=='monthly_gap');return render(r,c,page,'Обзор',plans=plans,counts={k:sum(x[k] for x in sums) for k in ('total','done','late')},goals=g,wage=wage,local=local,gggi=rows(c,'SELECT * FROM gggi_overall ORDER BY year DESC LIMIT 1')[0])
             if page=='analytics':
-                cat=r.query_params.get('category','');items=[x for x in dashboard(c) if not cat or x['category']==cat];return render(r,c,page,'Аналитика',items=items,category=cat,uploaded=[x for x in rows(c,'SELECT s.*,i.name,i.unit FROM p_stats s JOIN indicators i ON i.id=s.indicator ORDER BY year DESC') if x['territory']==s],indices=content(c,'indices'),gggi=rows(c,'SELECT * FROM gggi_overall ORDER BY year'),registry=content(c,'registry'))
+                cat=r.query_params.get('category','');items=[x for x in dashboard(c) if not cat or x['category']==cat];return render(r,c,page,'Аналитика',items=items,category=cat,official=official(r),uploaded=[x for x in rows(c,'SELECT s.*,i.name,i.unit FROM p_stats s JOIN indicators i ON i.id=s.indicator ORDER BY year DESC') if x['territory']==s],indices=content(c,'indices'),gggi=rows(c,'SELECT * FROM gggi_overall ORDER BY year'),registry=content(c,'registry'))
             if page=='indicator':
                 iid=str(id); item=next((x for x in dashboard(c) if x['id']==iid),None)
                 if not item:raise ValueError('Показатель не найден.')
@@ -259,7 +273,7 @@ def create_app(database=None, *, test_mode=False):
             if page=='import':
                 x=p.scoped(c,'p_imports',int(id),s,True);return render(r,c,page,'Проверка извлечённых данных',item=x,records=json.loads(x['payload']),goals=[g for g in goal_list(c,r) if g['status']=='active' and g['territory'] in (p.NATIONAL,x['territory'])])
             if page=='assistant':
-                threads=threads_for(c,r);tid=r.query_params.get('thread');thread=thread_for(c,r,int(tid)) if tid else None;messages=rows(c,'SELECT * FROM p_messages WHERE thread=? ORDER BY id',(thread['id'],)) if thread else [];[m.update(refs=json.loads(m['sources'])) for m in messages];return render(r,c,page,'Помощник',threads=threads,thread=thread,messages=messages,question=r.query_params.get('q',''))
+                threads=threads_for(c,r);tid=r.query_params.get('thread');thread=thread_for(c,r,int(tid)) if tid else None;messages=rows(c,'SELECT * FROM p_messages WHERE thread=? ORDER BY id',(thread['id'],)) if thread else [];[m.update(refs=json.loads(m['sources'])) for m in messages];return render(r,c,page,'Помощник',threads=threads,thread=thread,messages=messages,question=r.query_params.get('q',''),studies=studies(r))
             if page=='online':return render(r,c,page,'Открытые источники',topics=online.TOPICS,datasets=online.BNS,bns_status=online.dataset_status(c,s),catalog_url=online.CATALOG,employment_catalog=online.EMPLOYMENT_CATALOG)
             if page=='kpi-review':
                 x=p.scoped(c,'p_ai_reviews',int(id),s);return render(r,c,page,'Предложения по показателям',review=x,drafts=json.loads(x['answer'])['goals'],proposal_data=json.loads(x['answer']),refs=json.loads(x['sources']))

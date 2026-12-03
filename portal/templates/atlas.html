@@ -1,9 +1,9 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Атлас семьи и общества Казахстана</title><link rel="stylesheet" href="/static/atlas.css?v=6.1.1"><script src="/static/atlas.js?v=6.1.1" defer></script></head><body>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Атлас семьи и общества Казахстана</title><link rel="stylesheet" href="/static/atlas.css?v=6.2"><script src="/static/atlas.js?v=6.2" defer></script></head><body>
 <header class="mast"><div class="wrap head"><a class="identity" href="/atlas"><span class="mark">Қ</span><span><strong>Атлас семьи и общества</strong><small>КАЗАХСТАН · АНАЛИТИЧЕСКИЙ ЦЕНТР</small></span></a><div class="headright"><span class="status">{{ 'ИИ подключён' if connected else 'ИИ не настроен' }}</span><a href="/">Рабочий кабинет ↗</a></div></div><div class="wrap nav" aria-label="Разделы атласа"><a href="#overview">Обзор</a><a href="#regions">Регионы</a><a href="#themes">Показатели</a><a href="#world">Казахстан в мире</a><a href="#research">Исследования</a><a href="#library">Библиотека</a><a href="#sources">Источники</a></div></header>
 <main class="wrap" id="app" aria-live="polite"><p class="loading">Загрузка аналитического атласа…</p></main>
 <dialog id="dialog"><button class="close" id="close-dialog" aria-label="Закрыть">×</button><div id="dialogbody"></div></dialog>
 <form id="start-form" method="post" action="/intelligence/start" hidden><input name="csrf" value="{{csrf}}"><input name="kind" value="research"><input name="question"><input name="consent" value="1"></form>
 <form id="job-form" method="post" hidden><input name="csrf" value="{{csrf}}"><input name="action"></form>
-<div id="settings" data-national="{{'1' if national else '0'}}" data-connected="{{'1' if connected else '0'}}" hidden></div>
+<div id="settings" data-national="{{'1' if national else '0'}}" data-connected="{{'1' if connected else '0'}}" data-user="{{username}}" hidden></div>
 <footer class="wrap footer">Commission Portal 6.0 · Аналитический атлас · Проектные данные и сведения из подключённых источников разделены. <a href="/">Рабочий кабинет</a></footer>
 </body></html>
