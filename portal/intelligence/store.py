@@ -27,8 +27,20 @@ def connect(path):
         yield c;c.commit()
     except BaseException:c.rollback();raise
     finally:c.close()
+# Full-text index over document fragments (unicode61 folds Cyrillic case; prefix
+# queries cover Russian word endings). Triggers keep it in sync with fragments.
+FTS='''
+CREATE VIRTUAL TABLE IF NOT EXISTS fragments_fts USING fts5(body, content='fragments', content_rowid='id', tokenize='unicode61');
+CREATE TRIGGER IF NOT EXISTS fragments_ai AFTER INSERT ON fragments BEGIN INSERT INTO fragments_fts(rowid, body) VALUES (new.id, new.body); END;
+CREATE TRIGGER IF NOT EXISTS fragments_ad AFTER DELETE ON fragments BEGIN INSERT INTO fragments_fts(fragments_fts, rowid, body) VALUES ('delete', old.id, old.body); END;
+'''
+FTS_VERSION=1
 def setup(path):
-    with connect(path) as c:c.execute('PRAGMA journal_mode=WAL');c.executescript(SCHEMA)
+    with connect(path) as c:
+        c.execute('PRAGMA journal_mode=WAL');c.executescript(SCHEMA);c.executescript(FTS)
+        if c.execute('PRAGMA user_version').fetchone()[0]<FTS_VERSION:
+            # Index fragments saved before the index existed (6.0 databases).
+            c.execute("INSERT INTO fragments_fts(fragments_fts) VALUES('rebuild')");c.execute(f'PRAGMA user_version={FTS_VERSION}')
     try:Path(path).chmod(0o600)
     except OSError:pass
 def dump(x):return json.dumps(x,ensure_ascii=False,allow_nan=False)
@@ -67,8 +79,8 @@ def action(path,owner,jid,op,reviewer=False):
             cp=json.loads(j['checkpoint'])
             if j['kind']=='sync':cp['done']={k:v for k,v in cp.get('done',{}).items() if v.get('status') in ('received','validated')}
             elif j['state']!='cancelled':
-                # Retry missing sources, not a failed or stale synthesis.
-                cp={k:v for k,v in cp.items() if k=='plan'}
+                # Keep what was already investigated; redo only the synthesis.
+                cp={k:v for k,v in cp.items() if k in ('plan','scope','ledger','journal','notes','findings','investigated')}
             c.execute("UPDATE jobs SET state='queued',attempts=0,error=NULL,checkpoint=?,updated=? WHERE id=?",(dump(cp),time.time(),jid))
         elif op=='approve' and reviewer and j['state']=='ready':c.execute("UPDATE jobs SET state='approved',approved_at=?,updated=? WHERE id=?",(time.time(),time.time(),jid))
         else:raise ValueError('Действие недоступно для текущего статуса.')

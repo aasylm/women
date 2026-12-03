@@ -69,19 +69,80 @@ def _retry_after(response) -> float:
         return DEFAULT_RATE_WAIT
 
 
-def complete(system: str, user: str, *, max_tokens: int, web: bool = False,
-             effort: str = 'medium', deadline: float | None = None) -> Reply:
+class ToolFormatError(GroqError):
+    """The model produced a malformed tool call (Groq 400 tool_use_failed)."""
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True)
+class Turn:
+    content: str
+    tool_calls: tuple[ToolCall, ...]
+    truncated: bool
+
+
+def _require_key() -> None:
     if not os.getenv('GROQ_API_KEY') or os.getenv('PUBLIC_AI_ENABLED', '1') != '1':
         raise GroqError('Groq не подключён. Настройте GROQ_API_KEY и PUBLIC_AI_ENABLED.')
-    if estimate_tokens(system + user) + max_tokens > tpm() * SAFETY:
-        raise TooLarge('Запрос не помещается в лимит токенов Groq; нужно сократить материалы.')
-    payload = {'model': GROQ_MODEL, 'messages': [{'role': 'system', 'content': system},
-                                                 {'role': 'user', 'content': user}],
-               'max_completion_tokens': max_tokens}
+
+
+def _base_payload(messages: list[dict], max_tokens: int, effort: str) -> dict:
+    payload = {'model': GROQ_MODEL, 'messages': messages, 'max_completion_tokens': max_tokens}
     if GROQ_MODEL.startswith('openai/gpt-oss'):
         payload['reasoning_effort'] = effort
+    return payload
+
+
+def complete(system: str, user: str, *, max_tokens: int, web: bool = False,
+             effort: str = 'medium', deadline: float | None = None) -> Reply:
+    _require_key()
+    if estimate_tokens(system + user) + max_tokens > tpm() * SAFETY:
+        raise TooLarge('Запрос не помещается в лимит токенов Groq; нужно сократить материалы.')
+    payload = _base_payload([{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
+                            max_tokens, effort)
     if web:
         payload.update(tools=[{'type': 'browser_search'}], tool_choice='required')
+    return _reply(_send(payload, deadline))
+
+
+def chat(messages: list[dict], *, tools: list[dict], max_tokens: int, effort: str = 'low',
+         deadline: float | None = None) -> Turn:
+    """One step of a local tool-calling loop. gpt-oss calls at most one tool per turn."""
+    _require_key()
+    size = sum(len(str(m.get('content') or '')) + len(str(m.get('tool_calls') or '')) for m in messages)
+    if estimate_tokens('x' * size + str(tools)) + max_tokens > tpm() * SAFETY:
+        raise TooLarge('Контекст исследователя не помещается в лимит токенов Groq.')
+    payload = _base_payload(messages, max_tokens, effort)
+    payload.update(tools=tools, tool_choice='auto')
+    response = _send(payload, deadline)
+    try:
+        choice = response.json()['choices'][0]
+        message = choice['message']
+        calls = tuple(ToolCall(str(c['id']), str(c['function']['name']), str(c['function'].get('arguments') or '{}'))
+                      for c in (message.get('tool_calls') or []))
+    except (TypeError, KeyError, IndexError, ValueError):
+        raise GroqError('Некорректный ответ Groq.')
+    content = message.get('content') if isinstance(message.get('content'), str) else ''
+    if not calls and not content.strip():
+        raise GroqError('Groq вернул пустой ответ (возможно, весь лимит ушёл на рассуждения).')
+    return Turn(content[:8000], calls, choice.get('finish_reason') == 'length')
+
+
+def _error_code(response) -> str:
+    try:
+        return str(response.json().get('error', {}).get('code', ''))
+    except (TypeError, ValueError, AttributeError):
+        return ''
+
+
+def _send(payload: dict, deadline: float | None):
+    """POST with bounded retries. Returns an OK response or raises GroqError."""
     rate_tries = server_tries = 0
     while True:
         try:
@@ -90,11 +151,13 @@ def complete(system: str, user: str, *, max_tokens: int, web: bool = False,
             response = None
         status = getattr(response, 'status_code', None)
         if response is not None and response.ok:
-            return _reply(response)
+            return response
         if status == 413:
             raise TooLarge('Groq: запрос слишком большой для лимита (HTTP 413); материалы будут сокращены.')
         if status in (401, 403):
             raise GroqError(f'Groq отклонил доступ (HTTP {status}). Проверьте ключ GROQ_API_KEY и доступ к модели.')
+        if status == 400 and _error_code(response) == 'tool_use_failed':
+            raise ToolFormatError('Модель сформировала некорректный вызов инструмента.')
         if status == 400:
             raise GroqError('Groq: запрос отклонён (HTTP 400). Проверьте модель и поддержку поиска.')
         if status == 429 and rate_tries < MAX_RATE_RETRIES:

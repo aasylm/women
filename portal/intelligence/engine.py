@@ -89,10 +89,13 @@ def json_prompt(evidence,question,plan,feedback='',scale=1.0):
     return head+store.dump(fit_evidence(evidence,max(0,budget)))+JSON_RULES
 def structured(evidence,question,plan,feedback='',deadline=None):
     """Draft as JSON; shrink evidence on 413, budget overflow, truncation or invalid JSON."""
+    return structured_with(lambda scale:json_prompt(evidence,question,plan,feedback,scale),deadline)
+def structured_with(build,deadline=None,max_tokens=None):
+    """build(scale) returns the prompt; scale shrinks the evidence part on each retry."""
     last=None
     for scale in SHRINK_STEPS:
         try:
-            draft=obj(ask(json_prompt(evidence,question,plan,feedback,scale),max_tokens=DRAFT_TOKENS,effort='low',deadline=deadline))
+            draft=obj(ask(build(scale),max_tokens=max_tokens or DRAFT_TOKENS,effort='low',deadline=deadline))
             if isinstance(draft,dict):return draft
             last=ValueError('Модель вернула JSON не в виде объекта.')
         except llm.TooLarge as e:last=e
@@ -112,7 +115,8 @@ def validate(d,ev):
         for r in refs[:6]:
             if not isinstance(r,dict) or not isinstance(r.get('id'),str):continue
             e=by.get(r['id']);quote=r.get('quote');
-            if e and isinstance(quote,str) and len(quote.strip())>=12 and quote.strip() in e['text']:valid.append({'id':e['id'],'quote':quote.strip()[:1000]})
+            # Search candidates are links, not evidence: they never support a claim.
+            if e and e.get('quality')!='search_candidate' and isinstance(quote,str) and len(quote.strip())>=12 and quote.strip() in e['text']:valid.append({'id':e['id'],'quote':quote.strip()[:1000]})
         if kind in ('fact','association') and not valid:removed+=1;continue
         if kind=='fact' and re.search(r'приводит к|является причиной|обусловливает|доказывает, что|вызывает',t,re.I):kind='hypothesis'
         # Numeric support is necessary but not sufficient. All interpretations remain drafts.
@@ -159,58 +163,9 @@ def audit_prompt(question,draft,evidence):
     budget=llm.input_budget_chars(AUDIT_TOKENS)-len(head)-len(SYSTEM)
     return head+store.dump(fit_evidence(evidence,max(0,budget),per_item=500))
 def research(path,j,cp):
-    q=j['question'];fail=cp.setdefault('unavailable',[]);started=time.monotonic()
-    # Waiting out Groq per-minute limits (8K tokens) makes a full study take several minutes.
-    deadline=started+job_seconds()
-    def step(name):
-        if time.monotonic()>deadline:raise ValueError('Достигнут лимит времени задачи.')
-        store.save(path,j,name,cp)
-    if 'plan' not in cp:
-        step('planning');cp['plan']=ask('Составь краткий план исследования (не выводы). Вопрос: '+q+'\nВыдели необходимые данные, возможные альтернативные объяснения, источники и ограничения. Не более 12 пунктов.',max_tokens=PLAN_TOKENS,deadline=deadline);step('planning')
-    if 'search' not in cp:
-        step('search');
-        try:cp['search']=ask('Найди первичные публичные источники для исследования. Дай полные HTTPS ссылки на конкретные публикации/данные, включая БНС, КИОР, gov.kz, международные организации по необходимости. Не выдавай пересказ за доказательство. Вопрос: '+q+'\nПлан: '+cp['plan'][:1500],web=True,max_tokens=SEARCH_TOKENS,effort='low',deadline=deadline)
-        except ValueError as e:cp['search']='';fail.append('Веб-поиск: '+str(e))
-        step('search')
-    # For employment-related research, attempt the registered structured BNS sources directly
-    # if no recent validated release exists. Model-discovered prose is not statistics.
-    topics=(q+' '+cp['plan']).casefold()
-    wanted=[]
-    if any(k in topics for k in ('зарплат','заработ','оплате труда','оплата труда','экономическ','доход')):wanted.extend(('gap','regional_wages'))
-    if any(k in topics for k in ('занятост','безработ','рабочей сил','рынок труда','экономическ')):wanted.extend(('workforce','unemployment'))
-    for key in dict.fromkeys(wanted):
-        if key in cp.setdefault('stat_attempts',{}):continue
-        with store.connect(path) as c:
-            recent=c.execute("SELECT 1 FROM releases WHERE dataset=? AND status='validated' AND acquired>?",(key,time.time()-86400)).fetchone()
-        if recent:cp['stat_attempts'][key]='cached';continue
-        step('collecting');url=sources.BNS[key][1]
-        try:
-            final,raw,_=sources.fetch(url);status,detail=sources.ingest_bns(path,key,raw,final)
-        except Exception as e:status,detail='error',str(e)[:220]
-        sources.record(path,key,url,status,detail);cp['stat_attempts'][key]=status
-        if status!='validated':fail.append('БНС '+key+': '+detail)
-        step('collecting')
-    cp.setdefault('fetched',{});urls=links(cp['search'])
-    for u in urls:
-        if u in cp['fetched']:continue
-        step('collecting')
-        try:id,_=sources.ingest_document(path,u);cp['fetched'][u]=id
-        except Exception as e:cp['fetched'][u]=None;fail.append(u+' · '+str(e)[:150])
-        step('collecting')
-    if 'evidence' not in cp:cp['evidence']=collect(path,q,[x for x in cp['fetched'].values() if x]);step('analysis')
-    ev=cp['evidence']
-    if not ev:store.save(path,j,'done',cp,'partial',{'title':'Недостаточно данных','claims':[],'options':[],'limitations':['Не получены доступные источники.']+fail,'evidence':[]});return
-    if 'draft' not in cp:
-        step('analysis');cp['draft']=structured(ev,q,cp['plan'],deadline=deadline);step('analysis')
-    if 'audit' not in cp:
-        step('audit');cp['audit']=ask(audit_prompt(q,cp['draft'],ev),max_tokens=AUDIT_TOKENS,deadline=deadline);step('audit')
-    if 'revision' not in cp:
-        step('revision');cp['revision']=structured(ev,q,cp['plan'],cp['audit'],deadline=deadline);step('revision')
-    result=validate(cp['revision'],ev);result['audit']=cp['audit'][:6000];result['limitations']+=fail;result['plan']=cp['plan'];result['coverage']={'retrieved_documents':sum(x is not None for x in cp['fetched'].values()),'candidate_urls':len(urls),'project_evidence':sum(e['quality']=='project' for e in ev)}
-    # Candidate discovery is not itself evidence. A result from project material only is partial.
-    external=any(e['quality']!='project' for e in ev)
-    state='ready' if result['claims'] and external and not result['removed'] and not fail and urls else 'partial'
-    store.save(path,j,'done',cp,state,result)
+    """Research is driven by the tool-using researcher (intelligence/researcher.py)."""
+    from intelligence import researcher
+    researcher.run(path,j,cp)
 def run_one(path):
     j=store.acquire(path)
     if not j:return False
@@ -220,11 +175,15 @@ def run_one(path):
         else:research(path,j,cp)
     except InterruptedError:pass
     except Exception as e:
+        evidence=list(cp.get('ledger',{}).values())
         try:
-            partial=validate(cp['draft'],cp.get('evidence',[])) if isinstance(cp.get('draft'),dict) else {'title':'Исследование не завершено','claims':[],'options':[],'evidence':cp.get('evidence',[]),'limitations':[]}
-            partial['limitations'].append('Исследование прервано: '+str(e)[:350]);store.save(path,j,'interrupted',cp,'partial',partial,str(e)[:350])
+            draft=cp.get('revision') or cp.get('draft')
+            partial=validate(draft,evidence) if isinstance(draft,dict) else {'title':'Исследование не завершено','claims':[],'options':[],'limitations':[]}
+            partial.update(evidence=evidence,journal=cp.get('journal',[]))
+            partial['limitations'].append('Исследование прервано: '+str(e)[:350]+' Собранные данные сохранены; задание можно продолжить.')
+            store.save(path,j,'interrupted',cp,'partial',partial,str(e)[:350])
         except InterruptedError:pass
         except Exception:
-            try:store.save(path,j,'interrupted',{},'failed',error='Ошибка обработки результата; повторите исследование.')
+            try:store.save(path,j,'interrupted',cp,'failed',error='Ошибка обработки результата; повторите исследование.')
             except InterruptedError:pass
     return True

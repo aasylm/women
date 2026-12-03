@@ -51,21 +51,30 @@ def test_document_and_provenance(ip,monkeypatch):
     result=engine.validate(data,ev);assert result['removed']==2 and len(result['claims'])==2
     assert not sources.permitted('http://stat.gov.kz') and not sources.permitted('https://stat.gov.kz.evil.com/') and not sources.permitted('https://127.0.0.1/') and not sources.permitted('https://user@stat.gov.kz/')
 
-def test_complete_research_mock(ip,monkeypatch):
+def test_web_search_then_document_as_evidence(ip,monkeypatch):
+    # The researcher finds a link with web search, reads it, and cites the saved fragment.
+    from intelligence import llm
     url='https://ru.kipd.kz/example';quote='Обследование показало значение 20 процентов.'
     text=quote+' '+('Описание выборки и ограничения. '*20)
     monkeypatch.setattr(sources,'fetch',lambda u:(u,('<html><title>Источник</title><p>'+text+'</p></html>').encode(),'text/html'))
-    calls=[]
+    turns=[('web_search',{'query':'исследования КИОР о занятости женщин'}),('fetch_document',{'url':url})]
+    def chat(messages,tools,max_tokens,effort='low',deadline=None):
+        if not turns:return llm.Turn('Достаточно.',(),False)
+        name,args=turns.pop(0);return llm.Turn('',(llm.ToolCall('c'+name,name,json.dumps(args,ensure_ascii=False)),),False)
+    asked=[]
     def ask(q,web=False,**kw):
-        calls.append((q,web))
-        if web:return url
-        if q.startswith('Составь'):return 'План'
-        if q.startswith('Выступи'):return 'Не утверждать причинность.'
-        return json.dumps({'title':'Исследование','claims':[{'type':'fact','text':'Значение 20 процентов.','evidence':[{'id':'D1','quote':quote}]}],'options':[],'limitations':[]},ensure_ascii=False)
-    monkeypatch.setattr(engine,'ask',ask)
+        asked.append(web)
+        if web:return 'Найдено: '+url
+        if 'Верни только JSON:' in q[:200]:return json.dumps({'kind':'deep','hypotheses':[]})
+        if q.startswith(engine.AUDIT_HEAD[:30]):return 'Не утверждать причинность.'
+        return json.dumps({'title':'Исследование','summary':{'what':'Значение 20 процентов.'},'claims':[{'type':'fact','text':'Значение 20 процентов.','evidence':[{'id':'D1','quote':quote}]}],'options':[],'limitations':[]},ensure_ascii=False)
+    monkeypatch.setattr(llm,'chat',chat);monkeypatch.setattr(engine,'ask',ask)
     jid=store.enqueue(ip,'alice','research','Новый вопрос');assert engine.run_one(ip)
-    j=store.job(ip,'alice',jid);assert j['state']=='ready' and len(calls)==5 and j['result']['audit']
+    j=store.job(ip,'alice',jid);assert j['state']=='ready',j['result']['limitations']
+    assert asked.count(True)==1 and j['result']['audit']
     assert j['result']['claims'][0]['evidence'][0]['id']=='D1'
+    assert j['result']['summary']['what']=='Значение 20 процентов.'
+    assert [s['tool'] for s in j['result']['journal']]==['web_search','fetch_document']
 
 def test_groq_unavailable(ip,monkeypatch):
     monkeypatch.delenv('GROQ_API_KEY',raising=False);jid=store.enqueue(ip,'alice','research','Новый вопрос');engine.run_one(ip);j=store.job(ip,'alice',jid);assert j['state']=='partial' and 'Groq' in j['error']
