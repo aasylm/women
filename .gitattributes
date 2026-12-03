@@ -1,0 +1,7 @@
+# Store text with LF so the Linux Codespace and Windows checkouts stay consistent.
+* text=auto eol=lf
+*.xlsx binary
+*.docx binary
+*.pdf binary
+*.png binary
+*.zip binary

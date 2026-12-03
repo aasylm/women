@@ -1,0 +1,29 @@
+# Repository is public: never commit databases, keys, secrets or user files.
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+backups/
+uploads/
+exports/
+
+# Loose working copies kept only in the Codespace. Versions live in git tags
+# (v5.3, v6.0, ...) and the active code lives in portal/.
+commission_mvp_v2/
+commission_portal_mvp_v*/
+commission_portal_v6/
+*_backup_*/
+*.zip
