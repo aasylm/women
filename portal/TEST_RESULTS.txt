@@ -1,5 +1,2 @@
-V5.2 — verification in build environment
-Command: python -m pytest -q
-Result: 42 passed in 17.74s (37 retained + 5 new tests).
-New tests: public analytical follow-up incl. fixed wage calculations 6.5/5.0 pp and decomposition 45/55; no internal canary even if working fragments and series are changed; separate fixed-topic internet call then synthesis; corpus switch and synthetic example separation; safe display/HTML escape; HTTP 429 with Retry-After without silent fallback.
-API and BNS calls are mocked in tests. Live Groq responses, real internet search, real BNS download, browser usability, exact token count, load tests, independent security audit and protected-model quality not verified. Demo only, no confidential/real service documents in Codespaces. No automatic transfer of uploaded/private data to Groq. User-entered text can still disclose secrets; confirmation is not DLP.
+...........................................................              [100%]
+59 passed in 17.57s

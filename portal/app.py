@@ -131,6 +131,10 @@ class StableSessionMiddleware:
 def create_app(database=None, *, test_mode=False):
     path=Path(database or DB_PATH)
     with db(path) as c:p.setup(c);sec.setup(c)
+    from intelligence import store as intel_store
+    from intelligence.routes import build as intel_routes
+    intel_path=Path(os.environ['INTEL_DB_PATH']) if database is None and 'INTEL_DB_PATH' in os.environ else intel_store.location(path)
+    intel_store.setup(intel_path)
     def scope(r):return r.session.get('scope',p.NATIONAL) if test_mode else r.state.user['territory']
     def actor(r):return r.session.get('user','test') if test_mode else r.state.user['username']
     def thread_for(c,r,id):
@@ -449,11 +453,11 @@ def create_app(database=None, *, test_mode=False):
         with db(path) as c:
             if isinstance(e,PermissionError):sec.audit(c,actor(r),'access','denied')
             response=render(r,c,'error','Не удалось выполнить действие',error=str(e) if not isinstance(e,sqlite3.IntegrityError) else 'Такая запись уже существует или нарушена связь данных.');response.status_code=403 if isinstance(e,PermissionError) else 400;return response
-    app=Starlette(routes=[Route('/login',login,methods=['GET','POST']),Route('/',get),Route('/do/{op}',post,methods=['POST']),Route('/download/{kind}/{id}',download),Route('/download/{kind}',download),Mount('/static',StaticFiles(directory=ROOT/'static')),Route('/{page}/{id}',get),Route('/{page}',get)],exception_handlers={ValueError:err,PermissionError:err,sqlite3.IntegrityError:err,zipfile.BadZipFile:err})
+    app=Starlette(routes=intel_routes(intel_path,ENV,actor,scope,p.NATIONAL,form)+[Route('/login',login,methods=['GET','POST']),Route('/',get),Route('/do/{op}',post,methods=['POST']),Route('/download/{kind}/{id}',download),Route('/download/{kind}',download),Mount('/static',StaticFiles(directory=ROOT/'static')),Route('/{page}/{id}',get),Route('/{page}',get)],exception_handlers={ValueError:err,PermissionError:err,sqlite3.IntegrityError:err,zipfile.BadZipFile:err})
     app.add_middleware(BaseHTTPMiddleware,dispatch=guard)
     app.add_middleware(StableSessionMiddleware,secret_key=session_key(path),force_secure=(not test_mode and os.getenv('CODESPACES','').lower()=='true') or os.getenv('PORTAL_HTTPS_ONLY')=='1')
     return app
 if __name__=='__main__':
     import uvicorn
-    print('Commission Portal V5.2.3 | BNS public analytics',flush=True)
+    print('Commission Portal 6.0 | Intelligence',flush=True)
     uvicorn.run(create_app(),host='0.0.0.0',port=int(os.getenv('PORT','5000')),access_log=False)
