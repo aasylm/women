@@ -1,6 +1,6 @@
 """Only fixed public topics and fixed official BNS endpoints; never receives portal records."""
 import requests
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, unquote
 import re
 from config import GROQ_MODEL
 from services.providers import complete
@@ -30,12 +30,30 @@ def dataset_status(c,territory):
         result.append(dict(key=key,title=title,url=url,release=release,file=f))
     return result
 
+def redirect_target(current, response):
+    """Absolute redirect URL. HTTP headers are decoded by requests as latin-1, but
+    stat.gov.kz sends UTF-8 Cyrillic file names; re-decode them before following."""
+    location=response.headers.get('Location','')
+    try:
+        location=location.encode('latin-1').decode('utf-8')
+    except UnicodeError:
+        pass
+    return urljoin(current,location)
+
 def _safe_download_url(url):
-    u=urlsplit(url)
-    return (u.scheme=='https' and u.netloc=='stat.gov.kz' and not u.query and not u.fragment
-            and (re.fullmatch(r'/api/iblock/element/[0-9]+/file/ru/?',u.path) or
-                 re.fullmatch(r'/upload/[A-Za-z0-9_./%-]+\.xlsx',u.path,re.I))
-            and '..' not in u.path and '%2e' not in u.path.lower())
+    """Only stat.gov.kz over HTTPS (port 443 may be explicit, as in real BNS redirects).
+    The redirect target is /upload/iblock/<dir>/<hash>/<file name>.xlsx, where the file
+    name is Cyrillic with spaces and parentheses, e.g. 'Рабочая сила.xlsx'."""
+    try:
+        u=urlsplit(url);port=u.port
+    except ValueError:
+        return False
+    path=unquote(u.path)
+    return (u.scheme=='https' and u.hostname=='stat.gov.kz' and port in (None,443)
+            and not u.username and not u.password and not u.query and not u.fragment
+            and '..' not in path and '\\' not in path and '%' not in path
+            and (re.fullmatch(r'/api/iblock/element/[0-9]+/file/ru/?',path) is not None or
+                 re.fullmatch(r'/upload/iblock/[0-9a-z]{3}/[0-9a-z]+/[^/]{1,200}\.xlsx',path,re.I) is not None))
 
 CATALOG='https://stat.gov.kz/ru/industries/labor-and-income/stat-wags/dynamic-tables/'
 def search(topic):
@@ -60,7 +78,7 @@ def fetch_bns(dataset):
                 if not _safe_download_url(current):raise ValueError('Переход за пределы разрешённого адреса БНС заблокирован.')
                 with s.get(current,stream=True,timeout=(8,35),allow_redirects=False,headers={'Accept':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream','User-Agent':'CommissionPortal/5.2 BNS public data connector'}) as r:
                     if r.status_code in (301,302,303,307,308):
-                        current=urljoin(current,r.headers.get('Location',''));continue
+                        current=redirect_target(current,r);continue
                     if r.status_code!=200:raise ValueError(f'БНС не вернул файл (HTTP {r.status_code}). Попробуйте открыть официальный XLSX в браузере.')
                     data=bytearray()
                     for block in r.iter_content(65536):

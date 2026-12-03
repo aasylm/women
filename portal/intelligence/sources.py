@@ -1,12 +1,11 @@
 """Bounded HTTPS fetcher for allowlisted public organizations, plus conservative BNS ingestion."""
-import hashlib, io, re, time, math, ipaddress, socket, zipfile
+import hashlib, io, time, ipaddress, socket
 from urllib.parse import urlsplit,urljoin
 from html.parser import HTMLParser
 import requests
-from openpyxl import load_workbook
 from pypdf import PdfReader
-from intelligence import store
-from services.public_sources import BNS
+from intelligence import store, bns
+from services.public_sources import BNS, redirect_target
 CATALOGS={'bns_wages':'https://stat.gov.kz/ru/industries/labor-and-income/stat-wags/dynamic-tables/','bns_labor':'https://stat.gov.kz/ru/industries/labor-and-income/stat-empt-unempl/dynamic-tables/','kipd':'https://ru.kipd.kz/category/research','gov':'https://www.gov.kz/','wef':'https://www.weforum.org/publications/','undp':'https://hdr.undp.org/data-center','worldbank':'https://wbl.worldbank.org/','oecd':'https://www.oecd.org/','adilet':'https://adilet.zan.kz/rus'}
 DOMAINS=('stat.gov.kz','kipd.kz','gov.kz','weforum.org','undp.org','worldbank.org','oecd.org','adilet.zan.kz','unicef.org','unfpa.org','ilo.org','unwomen.org','un.org')
 def permitted(url):
@@ -24,7 +23,7 @@ def fetch(url,limit=12*1024*1024):
             except OSError:raise ValueError('Источник недоступен (DNS).')
             if not ips or any(not ipaddress.ip_address(a[4][0]).is_global for a in ips):raise ValueError('Непубличный сетевой адрес заблокирован.')
             with s.get(url,timeout=(6,12),stream=True,allow_redirects=False,headers={'User-Agent':'CommissionPortal/6.0 Public Research'}) as r:
-                if r.status_code in (301,302,303,307,308):url=urljoin(url,r.headers.get('Location',''));continue
+                if r.status_code in (301,302,303,307,308):url=redirect_target(url,r);continue
                 if r.status_code!=200:raise ValueError(f'Источник вернул HTTP {r.status_code}.')
                 data=bytearray();start=time.monotonic()
                 for block in r.iter_content(65536):
@@ -66,51 +65,20 @@ def ingest_document(path,url):
         c.execute('INSERT OR IGNORE INTO documents(url,sha,title,acquired,raw) VALUES(?,?,?,?,?)',(final,sha,title,time.time(),raw));id=c.execute('SELECT id FROM documents WHERE url=? AND sha=?',(final,sha)).fetchone()[0]
         if not c.execute('SELECT 1 FROM fragments WHERE document_id=?',(id,)).fetchone():c.executemany('INSERT INTO fragments(document_id,locator,body) VALUES(?,?,?)',[(id,l,t) for l,t in fragments])
     return id,[urljoin(final,l).split('#')[0] for l in links if permitted(urljoin(final,l).split('#')[0])]
-def norm(s):return re.sub(r'[^а-яёәғқңөұүһіa-z0-9]+',' ',str(s).casefold()).strip()
-ALIASES={'республика казахстан':'РК','казахстан':'РК','рк':'РК','западно казахстанская':'ЗКО','восточно казахстанская':'ВКО','северо казахстанская':'СКО','жетысу':'Жетісу','улытау':'Ұлытау','абайская':'Абай','нур султан':'Астана'}
-ALIASES.update({norm(r['name']):r['name'] for r in store.data()['regions']})
-def region(v):
-    x=norm(v);x=re.sub(r'^(область|город|г) ','',x);x=re.sub(r' (область|обл)$','',x);return ALIASES.get(x)
-def parse_bns(dataset,raw):
-    """Only recognized explicit annual regional layouts. Unknown units/layouts remain staged."""
-    if not raw.startswith(b'PK'):raise ValueError('Ожидается XLSX.')
-    with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        if sum(i.file_size for i in z.infolist())>60*1024*1024:raise ValueError('Слишком большой распакованный XLSX.')
-    w=load_workbook(io.BytesIO(raw),read_only=True,data_only=True);out=[]
+def parse_bns(dataset: str, raw: bytes) -> list[tuple]:
+    """Registered layouts only (see intelligence/bns.py). Unknown layouts stay staged."""
+    return bns.parse(dataset, raw).rows
+
+
+def ingest_bns(path, dataset: str, raw: bytes, url: str):
+    sha = hashlib.sha256(raw).hexdigest()
     try:
-        for ws in w:
-            if ws.max_row>6000 or ws.max_column>200:continue
-            lines=list(ws.iter_rows(values_only=True));header=' '.join(str(v) for row in lines[:12] for v in row if isinstance(v,str)).casefold()
-            # Only publish for an explicitly labelled measure and units; no inference from endpoint alone.
-            rules={'gap':('bns_gap','%',('гендерный разрыв','%')),'regional_wages':('bns_wage','тенге',('заработн','тенге')),'unemployment':('bns_unemployment','%',('уровень безработиц','%')),'workforce':('bns_workforce','тыс. человек',('рабочая сила','тыс. человек'))}
-            key,unit,required=rules[dataset]
-            if not all(x in header for x in required):continue
-            # Multiple sex/age blocks are not supported by this parser.
-            if any(x in header for x in ('женщины','мужчины','городская','сельская','по видам','квартал','почасов')):continue
-            for i,row in enumerate(lines[:20]):
-                years={j:int(v) for j,v in enumerate(row) if (isinstance(v,(int,float)) and not isinstance(v,bool) and int(v)==v and 1990<=v<=2100) or (isinstance(v,str) and re.fullmatch(r'20\d{2}|19\d{2}',v.strip()))}
-                if len(years)<2 or len(set(years.values()))!=len(years):continue
-                block=[];seen=set();bad=False
-                for ri,r in enumerate(lines[i+1:],i+2):
-                    t=next((region(v) for v in r[:min(years)] if isinstance(v,str) and region(v)),None)
-                    if t is None:continue
-                    if t in seen:bad=True;break
-                    seen.add(t)
-                    for col,yr in years.items():
-                        v=r[col] if col<len(r) else None
-                        if v in (None,'','-','—','…','...'):continue
-                        if not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) or (key=='bns_gap' and v>100) or (key=='bns_unemployment' and not 0<=v<=100) or (key not in ('bns_gap','bns_unemployment') and v<0):bad=True;break
-                        from openpyxl.utils import get_column_letter
-                        block.append((key,t,yr,float(v),unit,f'{ws.title}!{get_column_letter(col+1)}{ri}'))
-                    if bad:break
-                if not bad and len(seen)>=5 and block:out.extend(block);break
-    finally:w.close()
-    if not out or len({(r[0],r[1],r[2]) for r in out})!=len(out):raise ValueError('Структура или единицы таблицы не распознаны однозначно; оригинал сохранён, прежние данные не изменены.')
-    return out
-def ingest_bns(path,dataset,raw,url):
-    sha=hashlib.sha256(raw).hexdigest()
-    try:obs=parse_bns(dataset,raw);status='validated';detail=f'{len(obs)} наблюдений; структурная проверка, методология требует экспертной сверки.'
-    except Exception as e:obs=[];status='staged';detail=str(e)[:300]
+        parsed = bns.parse(dataset, raw)
+        obs, status = parsed.rows, 'validated'
+        detail = ' '.join([f'{len(obs)} наблюдений; структурная проверка пройдена, методология требует экспертной сверки.'] + parsed.notes)[:1500]
+    except Exception as e:  # any parsing problem keeps the release staged; published data is untouched
+        obs, status = [], 'staged'
+        detail = ('Структура не распознана, оригинал сохранён, прежние данные не изменены. ' + str(e))[:600]
     with store.connect(path) as c:
         c.execute('INSERT OR IGNORE INTO releases(dataset,url,sha,acquired,status,detail,raw) VALUES(?,?,?,?,?,?,?)',(dataset,url,sha,time.time(),status,detail,raw));r=c.execute('SELECT id,status,detail FROM releases WHERE dataset=? AND sha=?',(dataset,sha)).fetchone()
         if r['status']=='validated':c.executemany('INSERT OR IGNORE INTO observations(release_id,indicator,territory,year,value,unit,locator) VALUES(?,?,?,?,?,?,?)',[(r['id'],*x) for x in obs])

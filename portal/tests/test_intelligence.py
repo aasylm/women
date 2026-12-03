@@ -13,16 +13,15 @@ def workbook(title='Гендерный разрыв в оплате труда, 
 def ip(tmp_path):
     p=tmp_path/'intel.sqlite';store.setup(p);return p
 
-def test_ingestion_and_rollback(ip):
-    raw=workbook();url=sources.BNS['gap'][1]
-    assert sources.ingest_bns(ip,'gap',raw,url)[0]=='validated'
-    assert sources.ingest_bns(ip,'gap',raw,url)[0]=='validated'
-    assert sources.ingest_bns(ip,'gap',workbook('Иная таблица, тенге'),url)[0]=='staged'
+def test_unregistered_layout_is_staged_not_guessed(ip):
+    # Real BNS layouts are covered in test_bns_real.py. A simplified table without
+    # the registered men/women sub-columns and unit must never be published.
+    url=sources.BNS['gap'][1]
+    assert sources.ingest_bns(ip,'gap',workbook(),url)[0]=='staged'
     assert sources.ingest_bns(ip,'gap',workbook(bad=True),url)[0]=='staged'
     with store.connect(ip) as c:
-        assert c.execute('SELECT COUNT(*) FROM observations').fetchone()[0]==12
-        assert c.execute('SELECT COUNT(*) FROM releases').fetchone()[0]==3
-        assert c.execute("SELECT value FROM observations WHERE territory='Абай' AND year=2025").fetchone()[0]==24
+        assert c.execute('SELECT COUNT(*) FROM observations').fetchone()[0]==0
+        assert c.execute('SELECT COUNT(*) FROM releases').fetchone()[0]==2
 
 def test_missing_and_arithmetic():
     assert analytics.gap(80,100)==pytest.approx({'ratio':80,'gap':20})
