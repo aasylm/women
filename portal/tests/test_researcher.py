@@ -202,3 +202,88 @@ def test_draft_prompt_fits_budget(ip):
     cp = {'scope': {'kind': 'deep', 'territories': [], 'hypotheses': []}, 'findings': 'итог ' * 600}
     prompt = researcher.draft_prompt('Вопрос', cp, list(ledger.values()), 'замечания ' * 500, 1.0)
     assert llm.estimate_tokens(engine.SYSTEM + prompt) + engine.DRAFT_TOKENS <= llm.tpm() * llm.SAFETY
+
+
+# ---------- regressions from code review ----------
+
+@pytest.mark.parametrize('args', ['{"indicator": "bns_gap", "year": NaN}', '{"indicator": "bns_gap", "year": 1e999}',
+                                  '{"indicator": "bns_gap", "year": Infinity}', '[1, 2]'])
+def test_hostile_numbers_in_arguments_return_errors(ctx, args):
+    assert tools.run(ctx, 'compare_regions', args).startswith('Ошибка')
+
+
+def test_nan_arguments_do_not_break_checkpoint(ip, monkeypatch):
+    calls = [('compare_regions', 'raw-nan')]
+
+    class Nan(Script):
+        def chat(self, messages, tools, max_tokens, effort='low', deadline=None):
+            if calls:
+                calls.pop()
+                return llm.Turn('', (llm.ToolCall('c1', 'compare_regions', '{"indicator": "bns_gap", "year": NaN}'),), False)
+            return llm.Turn('Готово.', (), False)
+    install(monkeypatch, Nan(CALLS))
+    jid = store.enqueue(ip, 'alice', 'research', 'Сравни регионы по разрыву')
+    engine.run_one(ip)
+    job = store.job(ip, 'alice', jid)
+    assert job['state'] in ('ready', 'partial') and job['result'] is not None
+    assert job['result']['journal'][0]['args'] == {}
+
+
+def test_groq_failure_inside_web_search_interrupts_study(ip, monkeypatch):
+    script = Script([('web_search', {'query': 'исследования о занятости женщин'})])
+    original_ask = script.ask
+
+    def ask(prompt, web=False, **kw):
+        if web:
+            raise llm.GroqError('Groq отклонил доступ (HTTP 401). Проверьте ключ GROQ_API_KEY и доступ к модели.')
+        return original_ask(prompt, web=web, **kw)
+    monkeypatch.setattr(llm, 'chat', script.chat)
+    monkeypatch.setattr(engine, 'ask', ask)
+    jid = store.enqueue(ip, 'alice', 'research', 'Найди исследования о занятости женщин')
+    engine.run_one(ip)
+    job = store.job(ip, 'alice', jid)
+    assert job['state'] == 'partial' and '401' in job['error']
+
+
+def test_empty_model_reply_is_retried_not_fatal(ip, monkeypatch):
+    replies = [llm.EmptyReply('пусто')]
+
+    class Empty(Script):
+        def chat(self, *a, **kw):
+            if replies:
+                raise replies.pop()
+            return super().chat(*a, **kw)
+    install(monkeypatch, Empty(CALLS))
+    jid = store.enqueue(ip, 'alice', 'research', 'Почему разрыв в оплате труда высокий?')
+    engine.run_one(ip)
+    job = store.job(ip, 'alice', jid)
+    assert job['state'] == 'ready' and job['result']['journal'][0]['tool'] == '—'
+
+
+def test_web_budget_survives_resume(ip, monkeypatch):
+    ctx = tools.Context(ip, {}, web_calls=3)
+    assert 'исчерпан' in tools.run(ctx, 'web_search', '{"query": "любой запрос о занятости"}')
+
+
+def test_finish_rejects_weak_verdicts_and_unconfirmed_numbers():
+    evidence = [{'id': 'C1', 'title': 't', 'text': 'РК: 28.2 % в 2025 году.', 'quality': 'calculation'},
+                {'id': 'P:x', 'title': 'p', 'text': 'Материалы проекта: 45 процентов.', 'quality': 'project'},
+                {'id': 'W1', 'title': 'w', 'text': 'Найденные ссылки: https://stat.gov.kz/a', 'quality': 'search_candidate'}]
+    cp = {'question': 'Почему разрыв?', 'journal': [], 'notes': [],
+          'scope': {'hypotheses': [{'id': 'H1', 'statement': 'отрасли'}, {'id': 'H2', 'statement': 'сады'}]}}
+    raw = {'title': 'Разрыв вырос на 99 пунктов', 'summary': {},
+           'claims': [{'type': 'hypothesis', 'text': 'Возможно, 77% связано с отраслями.', 'evidence': []},
+                      {'type': 'fact', 'text': 'Разрыв 28.2 %.', 'evidence': [{'id': 'C1', 'quote': 'РК: 28.2 % в 2025 году.'}]}],
+           'hypotheses': [{'id': 'H1', 'status': 'supported', 'evidence_ids': ['P:x'], 'note': 'на 45 процентов'},
+                          {'id': 'H2', 'status': 'supported', 'evidence_ids': ['C1'], 'note': 'рост на 12 п.п.'}],
+           'options': [{'title': 'Мера', 'mechanism': 'снизит разрыв на 5 п.п.', 'owner': 'МТСЗН', 'resources': '3 млрд тенге',
+                        'risks': 'р', 'outcome': 'разрыв', 'evidence_ids': ['C1', 'W1']}], 'limitations': []}
+    result = researcher.finish(raw, cp, evidence)
+    assert [c['text'] for c in result['claims']] == ['Разрыв 28.2 %.']    # hypothesis with invented 77% removed
+    h = {x['id']: x for x in result['hypotheses']}
+    assert h['H1']['status'] == 'inconclusive' and 'материалы проекта' in h['H1']['note']
+    assert h['H2']['status'] == 'supported' and h['H2']['note'] == ''     # note with unsupported 12 dropped
+    option = result['options'][0]
+    assert option['mechanism'] == researcher.UNCONFIRMED and option['resources'] == researcher.UNCONFIRMED
+    assert option['evidence_ids'] == ['C1']                               # search candidate is not a basis
+    assert result['title'].startswith('Исследование: ')

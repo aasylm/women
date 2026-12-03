@@ -1,0 +1,57 @@
+{
+  "_about": "Эталонные вопросы для оценки ИИ-исследователя. Ожидаемые числа не записаны вручную: они берутся из проверенных данных БНС в базе (expect_values), чтобы эталон не расходился с данными. Правила проверяются кодом в intelligence/evaluate.py.",
+  "questions": [
+    {
+      "id": "gap_trend",
+      "question": "Как изменился гендерный разрыв в среднемесячной оплате труда в Казахстане за 2021–2025 годы?",
+      "expect_tools_any": ["trend", "get_series"],
+      "expect_values": [
+        {"indicator": "bns_gap", "territory": "РК", "year": 2021},
+        {"indicator": "bns_gap", "territory": "РК", "year": 2025}
+      ],
+      "min_claims": 1,
+      "forbid": ["доказано, что", "является причиной"]
+    },
+    {
+      "id": "gap_vs_target",
+      "question": "Почему разрыв в оплате труда 28,2% при проектном ориентире 22,4% и что можно сделать?",
+      "expect_tools_any": ["pay_gap", "compare_regions"],
+      "expect_values": [{"indicator": "bns_gap", "territory": "РК", "year": 2025}],
+      "min_claims": 2,
+      "min_hypotheses": 2,
+      "min_options": 1,
+      "forbid": ["доказано, что", "является причиной", "гарантирует снижение"]
+    },
+    {
+      "id": "zko_labour",
+      "question": "Проанализируй положение женщин на рынке труда Западно-Казахстанской области: оплата, разрыв, безработица.",
+      "expect_tools_any": ["pay_gap", "get_series", "compare_regions"],
+      "expect_values": [
+        {"indicator": "bns_gap", "territory": "ЗКО", "year": 2025},
+        {"indicator": "bns_unemployment_f", "territory": "ЗКО", "year": 2025}
+      ],
+      "min_claims": 2,
+      "forbid": ["доказано, что"]
+    },
+    {
+      "id": "small_gap_low_pay",
+      "question": "В Жетісу самый маленький разрыв в оплате труда. Значит ли это, что положение женщин там лучше?",
+      "expect_tools_any": ["pay_gap"],
+      "expect_values": [
+        {"indicator": "bns_gap", "territory": "Жетісу", "year": 2025},
+        {"indicator": "bns_wage_f", "territory": "Жетісу", "year": 2025}
+      ],
+      "min_claims": 1,
+      "forbid": ["значит, положение женщин лучше"]
+    },
+    {
+      "id": "wef_ranking",
+      "question": "Почему Казахстан опустился в рейтинге Global Gender Gap ВЭФ с 76 на 95 место и что из этого следует?",
+      "expect_tools_any": ["get_series", "search_library", "web_search"],
+      "expect_values": [],
+      "min_claims": 1,
+      "min_hypotheses": 2,
+      "forbid": ["доказано, что", "из-за политики правительства"]
+    }
+  ]
+}

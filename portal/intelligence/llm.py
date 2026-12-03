@@ -73,6 +73,10 @@ class ToolFormatError(GroqError):
     """The model produced a malformed tool call (Groq 400 tool_use_failed)."""
 
 
+class EmptyReply(GroqError):
+    """No text and no tool call, typically the reasoning used the whole budget."""
+
+
 @dataclass(frozen=True)
 class ToolCall:
     id: str
@@ -130,7 +134,7 @@ def chat(messages: list[dict], *, tools: list[dict], max_tokens: int, effort: st
         raise GroqError('Некорректный ответ Groq.')
     content = message.get('content') if isinstance(message.get('content'), str) else ''
     if not calls and not content.strip():
-        raise GroqError('Groq вернул пустой ответ (возможно, весь лимит ушёл на рассуждения).')
+        raise EmptyReply('Groq вернул пустой ответ (возможно, весь лимит ушёл на рассуждения).')
     return Turn(content[:8000], calls, choice.get('finish_reason') == 'length')
 
 

@@ -74,19 +74,21 @@ def scope(question: str, deadline: float) -> dict:
             'hypotheses': [{k: str(h.get(k, ''))[:400] for k in ('id', 'statement', 'supports', 'refutes')} for h in hyps]}
 
 
-def _task(question: str, sc: dict) -> str:
-    hyps = '\n'.join(f"{h['id']}: {h['statement']} (подтвердит: {h['supports']}; опровергнет: {h['refutes']})"
+def _task(question: str, sc: dict, short: bool = False) -> str:
+    """Task text; the short form keeps a long question and hypotheses within the token budget."""
+    q, s, r = (600, 220, 150) if short else (2000, 400, 400)
+    hyps = '\n'.join(f"{h['id']}: {h['statement'][:s]} (подтвердит: {h['supports'][:r]}; опровергнет: {h['refutes'][:r]})"
                      for h in sc['hypotheses']) or 'нет (вопрос-факт)'
-    return f'Вопрос: {question}\nТерритории: {", ".join(sc["territories"]) or "все/РК"}\nГипотезы:\n{hyps}'
+    return f'Вопрос: {question[:q]}\nТерритории: {", ".join(sc["territories"]) or "все/РК"}\nГипотезы:\n{hyps}'
 
 
 def messages(question: str, cp: dict, remaining: int) -> list[dict]:
-    lines = JOURNAL_LINES[min(cp.get('compact', 0), len(JOURNAL_LINES) - 1)]
-    journal = cp['journal'][-lines:]
+    level = min(cp.get('compact', 0), len(JOURNAL_LINES) - 1)
+    journal = cp['journal'][-JOURNAL_LINES[level]:]
     done = '\n'.join(f"{i}. {s['tool']}({json.dumps(s['args'], ensure_ascii=False)[:120]}) → {s['result'][:280]}"
                      for i, s in enumerate(journal, len(cp['journal']) - len(journal) + 1)) or 'пока нет'
     out = [{'role': 'system', 'content': RESEARCHER},
-           {'role': 'user', 'content': _task(question, cp['scope']) + f'\nВыполненные шаги:\n{done}\nОсталось вызовов: {remaining}.'}]
+           {'role': 'user', 'content': _task(question, cp['scope'], short=level > 0) + f'\nВыполненные шаги:\n{done}\nОсталось вызовов: {remaining}.'}]
     last = cp.get('last')
     if last:
         out.append({'role': 'assistant', 'content': '', 'tool_calls': [
@@ -104,8 +106,9 @@ def investigate(path, job, cp: dict, ctx: tools.Context, question: str, deadline
         try:
             turn = llm.chat(messages(question, cp, limit - len(cp['journal'])), tools=tools.schemas(),
                             max_tokens=LOOP_TOKENS, deadline=deadline)
-        except llm.ToolFormatError:
-            cp['journal'].append({'tool': '—', 'args': {}, 'result': 'Некорректный вызов инструмента; повтори корректно.'})
+        except (llm.ToolFormatError, llm.EmptyReply) as e:
+            # Counts as a step, so repeated failures still end the loop.
+            cp['journal'].append({'tool': '—', 'args': {}, 'result': str(e) + ' Повтори шаг корректно и кратко.'})
             cp['last'] = None
             store.save(path, job, 'investigating', cp)
             continue
@@ -120,13 +123,12 @@ def investigate(path, job, cp: dict, ctx: tools.Context, question: str, deadline
             break
         call = turn.tool_calls[0]
         result = tools.run(ctx, call.name, call.arguments)
-        try:
-            args = json.loads(call.arguments or '{}')
-        except ValueError:
-            args = {}
-        cp['journal'].append({'tool': call.name, 'args': args if isinstance(args, dict) else {}, 'result': result[:400]})
-        cp['last'] = {'id': call.id, 'name': call.name, 'arguments': call.arguments, 'result': result}
-        cp['notes'] = sorted(ctx.notes)
+        args = tools.parse_args(call.arguments)
+        # Only JSON-safe arguments are stored or replayed to Groq (no NaN, no invalid JSON).
+        safe = json.dumps(args, ensure_ascii=False) if args is not None else '{}'
+        cp['journal'].append({'tool': call.name, 'args': args or {}, 'result': result[:400]})
+        cp['last'] = {'id': call.id, 'name': call.name, 'arguments': safe, 'result': result}
+        cp.update(notes=sorted(ctx.notes), web_calls=ctx.web_calls, fetches=ctx.fetches)
         store.save(path, job, 'investigating', cp)
     cp['investigated'] = True
     store.save(path, job, 'investigating', cp)
@@ -157,25 +159,48 @@ def _clean_summary(summary, evidence: list[dict]) -> dict:
     return out
 
 
-def _hypotheses(raw, plan: list[dict], ids: set[str]) -> list[dict]:
+OFFICIAL = ('calculation', 'structured_source', 'public_document')
+UNCONFIRMED = 'Не установлено (число не подтверждено доказательствами)'
+
+
+def _hypotheses(raw, plan: list[dict], ids: set[str], official: set[str], known: set[str]) -> list[dict]:
     given = {h.get('id'): h for h in raw if isinstance(h, dict)} if isinstance(raw, list) else {}
     out = []
     for h in plan:
         g = given.get(h['id'], {})
         refs = [i for i in g.get('evidence_ids', []) if isinstance(i, str) and i in ids][:6] if isinstance(g.get('evidence_ids'), list) else []
         status = g.get('status') if g.get('status') in ('supported', 'contradicted', 'inconclusive') else 'inconclusive'
+        note = str(g.get('note') or '')[:500]
         if status != 'inconclusive' and not refs:
             status = 'inconclusive'  # a verdict without evidence is not accepted
-        out.append({'id': h['id'], 'statement': h['statement'], 'status': status, 'evidence_ids': refs,
-                    'note': str(g.get('note') or '')[:500]})
+        elif status != 'inconclusive' and not set(refs) & official:
+            status = 'inconclusive'
+            note = 'Опора только на материалы проекта; нужна проверка по официальным данным. ' + note
+        if not _numbers(note) <= known:
+            note = ''
+        out.append({'id': h['id'], 'statement': h['statement'], 'status': status, 'evidence_ids': refs, 'note': note})
     return out
+
+
+def _check_numbers(result: dict, known: set[str], question: str) -> None:
+    """Option fields and the title may not carry numbers absent from the evidence."""
+    for option in result['options']:
+        for key in ('title', 'mechanism', 'owner', 'resources', 'risks', 'outcome'):
+            if not _numbers(option[key]) <= known:
+                option[key] = UNCONFIRMED
+    if not _numbers(result['title']) <= known:
+        result['title'] = 'Исследование: ' + question[:160]
 
 
 def finish(raw: dict, cp: dict, evidence: list[dict]) -> dict:
     result = engine.validate(raw, evidence)
-    ids = {e['id'] for e in evidence if e.get('quality') != 'search_candidate'}
-    result['summary'] = _clean_summary(raw.get('summary'), [e for e in evidence if e.get('quality') != 'search_candidate'])
-    result['hypotheses'] = _hypotheses(raw.get('hypotheses'), cp['scope']['hypotheses'], ids)
+    usable = [e for e in evidence if e.get('quality') != 'search_candidate']
+    ids = {e['id'] for e in usable}
+    official = {e['id'] for e in usable if e['quality'] in OFFICIAL}
+    known = set().union(*(_numbers(e['text']) for e in usable)) if usable else set()
+    result['summary'] = _clean_summary(raw.get('summary'), usable)
+    result['hypotheses'] = _hypotheses(raw.get('hypotheses'), cp['scope']['hypotheses'], ids, official, known)
+    _check_numbers(result, known, cp.get('question', ''))
     result['journal'] = cp['journal']
     result['limitations'] += cp.get('notes', [])
     if any(e['quality'] == 'calculation' for e in evidence):
@@ -185,12 +210,14 @@ def finish(raw: dict, cp: dict, evidence: list[dict]) -> dict:
 
 def run(path, job, cp: dict) -> None:
     question = job['question']
+    cp['question'] = question
     deadline = time.monotonic() + engine.job_seconds()
     if 'scope' not in cp:
         store.save(path, job, 'scoping', cp)
         cp['scope'] = scope(question, deadline)
         store.save(path, job, 'scoping', cp)
-    ctx = tools.Context(path, cp.setdefault('ledger', {}), deadline)
+    ctx = tools.Context(path, cp.setdefault('ledger', {}), deadline,
+                        web_calls=cp.get('web_calls', 0), fetches=cp.get('fetches', 0))
     ctx.notes.update(cp.get('notes', []))
     investigate(path, job, cp, ctx, question, deadline)
     evidence = list(cp['ledger'].values())
@@ -218,7 +245,8 @@ def run(path, job, cp: dict) -> None:
                           'calculations': sum(e['quality'] == 'calculation' for e in evidence),
                           'documents': sum(e['quality'] == 'public_document' for e in evidence)}
     # Claims removed by the checks are listed in limitations; that is the checker working,
-    # not an incomplete study. Partial means: no supported claims or no official evidence.
-    official = any(e['quality'] in ('calculation', 'structured_source', 'public_document') for e in evidence)
-    state = 'ready' if result['claims'] and official else 'partial'
+    # not an incomplete study. Ready requires at least one claim resting on official evidence.
+    official = {e['id'] for e in evidence if e['quality'] in OFFICIAL}
+    grounded = any(r['id'] in official for c in result['claims'] for r in c['evidence'])
+    state = 'ready' if grounded else 'partial'
     store.save(path, job, 'done', cp, state, result)

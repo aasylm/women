@@ -42,8 +42,10 @@ class Context:
     path: object
     ledger: dict
     deadline: float | None = None
-    web_calls: int = 0
+    web_calls: int = 0      # restored from the checkpoint on resume
+    fetches: int = 0
     max_web_calls: int = 3
+    max_fetches: int = 6
     notes: set = field(default_factory=set)
     data: DataView = field(init=False)
 
@@ -83,6 +85,8 @@ def _indicator(ctx: Context, name) -> str:
 
 
 def _territories(names, default=('РК',)) -> list[str]:
+    if isinstance(names, str) and names.strip():
+        names = [names]
     names = names if isinstance(names, list) and names else list(default)
     out = []
     for n in names[:MAX_SERIES_TERRITORIES]:
@@ -205,7 +209,8 @@ def pay_gap(ctx: Context, territories=None, year=None, **_) -> str:
         if not g:
             parts.append(f'{t}: нет сопоставимых данных')
             continue
-        level = f'; зарплата женщин = {fmt(100 * f.value / women_rk.value, "%")}% от уровня женщин по РК' if women_rk and t != 'РК' else ''
+        level = (f'; зарплата женщин = {fmt(100 * f.value / women_rk.value, "%")}% от уровня женщин по РК'
+                 if women_rk and women_rk.value > 0 and t != 'РК' else '')
         parts.append(f"{t}: женщины {fmt(f.value)} тенге, мужчины {fmt(m.value)} тенге, соотношение {fmt(g['ratio'], '%')}%, "
                      f"разрыв {fmt(g['gap'], '%')}%{level}")
         inputs += [f.id, m.id]
@@ -232,7 +237,7 @@ def trend(ctx: Context, indicator=None, territory=None, year_from=None, year_to=
     diff_unit = 'п.п.' if unit == '%' else unit
     text = (f"{LABELS.get(ind, ind)}, {t}, {years[0]}–{years[-1]}: {fmt(a.value, unit)} → {fmt(b.value, unit)} {unit}; "
             f"изменение {'+' if delta >= 0 else ''}{fmt(delta, diff_unit)} {diff_unit}{rel}. "
-            f"Наибольшее годовое изменение: {worst[0].year}→{worst[1].year} ({'+' if worst[1].value - worst[0].value >= 0 else ''}"
+            f"Наибольшее изменение между соседними значениями ряда: {worst[0].year}→{worst[1].year} ({'+' if worst[1].value - worst[0].value >= 0 else ''}"
             f"{fmt(worst[1].value - worst[0].value, diff_unit)} {diff_unit}). Ряд: "
             + '; '.join(f'{o.year}: {fmt(o.value, unit)}' for o in steps[-MAX_YEARS:]) + '.'
             + _break_note(ctx, ind, years[0], years[-1]))
@@ -324,9 +329,12 @@ def web_search(ctx: Context, query=None, **_) -> str:
     if ctx.web_calls >= ctx.max_web_calls:
         raise ToolError('Лимит веб-поиска для этого исследования исчерпан; используйте найденное.')
     ctx.web_calls += 1
-    answer = engine.ask('Найди первичные официальные публикации и данные. Дай полные HTTPS-ссылки на конкретные документы. '
-                        'Не пересказывай как доказательство. Запрос: ' + query[:500],
-                        web=True, max_tokens=engine.SEARCH_TOKENS, effort='low', deadline=ctx.deadline)
+    try:
+        answer = engine.ask('Найди первичные официальные публикации и данные. Дай полные HTTPS-ссылки на конкретные документы. '
+                            'Не пересказывай как доказательство. Запрос: ' + query[:500],
+                            web=True, max_tokens=engine.SEARCH_TOKENS, effort='low', deadline=ctx.deadline)
+    except llm.TooLarge:
+        raise ToolError('Результаты веб-поиска не поместились в лимит Groq; сузьте запрос.')
     urls = engine.links(answer)
     wid = 'W' + hashlib.sha1(query.encode()).hexdigest()[:8]
     record(ctx, wid, 'Кандидаты из веб-поиска: ' + query[:80], 'Найденные ссылки: ' + ', '.join(urls), 'search_candidate')
@@ -336,8 +344,15 @@ def web_search(ctx: Context, query=None, **_) -> str:
 
 
 def fetch_document(ctx: Context, url=None, **_) -> str:
+    import time
+
     if not isinstance(url, str) or not sources.permitted(url):
         raise ToolError('Адрес не входит в список разрешённых официальных сайтов.')
+    if ctx.fetches >= ctx.max_fetches:
+        raise ToolError('Лимит получения документов для этого исследования исчерпан.')
+    if ctx.deadline is not None and time.monotonic() > ctx.deadline:
+        raise ToolError('Время исследования истекло.')
+    ctx.fetches += 1
     try:
         doc_id, _ = sources.ingest_document(ctx.path, url)
     except Exception as e:  # network, format or size problems are reported to the model
@@ -386,19 +401,36 @@ def schemas() -> list[dict]:
             for name, (_, desc, props) in TOOLS.items()]
 
 
+def _reject_constant(name: str):
+    raise ValueError(f'недопустимое значение {name}')
+
+
+def parse_args(arguments: str) -> dict | None:
+    """Model arguments as a JSON object; NaN/Infinity and non-objects are rejected (None)."""
+    try:
+        args = json.loads(arguments or '{}', parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        return None
+    return args if isinstance(args, dict) else None
+
+
 def run(ctx: Context, name: str, arguments: str) -> str:
-    """Execute a tool call from the model; errors become text for the model."""
+    """Execute a tool call from the model; errors become text for the model.
+
+    Groq failures (key, rate limit) are not the model's fault: they propagate and
+    interrupt the study, which keeps everything gathered so far for a later resume."""
+    from intelligence import llm
+
     if name not in TOOLS:
         return f'Ошибка: инструмента «{name[:40]}» нет. Доступны: ' + ', '.join(TOOLS)
-    try:
-        args = json.loads(arguments or '{}')
-        if not isinstance(args, dict):
-            raise ValueError
-    except ValueError:
-        return 'Ошибка: аргументы должны быть JSON-объектом.'
+    args = parse_args(arguments)
+    if args is None:
+        return 'Ошибка: аргументы должны быть JSON-объектом без NaN/Infinity.'
     try:
         return TOOLS[name][0](ctx, **args)[:MAX_RESULT_CHARS]
+    except llm.GroqError:
+        raise
     except ToolError as e:
         return 'Ошибка: ' + str(e)
-    except (TypeError, ValueError) as e:
-        return 'Ошибка в аргументах: ' + str(e)[:200]
+    except (TypeError, ValueError, ArithmeticError, statistics.StatisticsError) as e:
+        return 'Ошибка в аргументах или данных: ' + str(e)[:200]

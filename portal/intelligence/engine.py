@@ -118,16 +118,17 @@ def validate(d,ev):
             # Search candidates are links, not evidence: they never support a claim.
             if e and e.get('quality')!='search_candidate' and isinstance(quote,str) and len(quote.strip())>=12 and quote.strip() in e['text']:valid.append({'id':e['id'],'quote':quote.strip()[:1000]})
         if kind in ('fact','association') and not valid:removed+=1;continue
-        if kind=='fact' and re.search(r'приводит к|является причиной|обусловливает|доказывает, что|вызывает',t,re.I):kind='hypothesis'
-        # Numeric support is necessary but not sufficient. All interpretations remain drafts.
+        # Every number in any claim type must occur in its cited quotes (checked before a
+        # causal fact is demoted to a hypothesis). Necessary, not sufficient: all remain drafts.
         n=lambda z:set(re.findall(r'\d+(?:[.,]\d+)?',z.replace(',','.')))
         supported=n(' '.join(r['quote'] for r in valid))
-        if kind in ('fact','association') and not n(t).issubset(supported):removed+=1;continue
+        if not n(t).issubset(supported):removed+=1;continue
+        if kind=='fact' and re.search(r'приводит к|является причиной|обусловливает|доказывает, что|вызывает',t,re.I):kind='hypothesis'
         claims.append({'type':kind,'text':t[:1800],'evidence':valid,'state':'needs_review' if valid else 'hypothesis_only'})
     opts=[]
     for x in (d.get('options') if isinstance(d.get('options'),list) else [])[:4]:
         if not isinstance(x,dict) or not isinstance(x.get('title'),str):continue
-        ids=[i for i in x.get('evidence_ids',[]) if isinstance(i,str) and i in by] if isinstance(x.get('evidence_ids'),list) else []
+        ids=[i for i in x.get('evidence_ids',[]) if isinstance(i,str) and i in by and by[i].get('quality')!='search_candidate'] if isinstance(x.get('evidence_ids'),list) else []
         opts.append({k:str(x.get(k) or 'Не установлено')[:900] for k in ('title','mechanism','owner','resources','risks','outcome')}|{'evidence_ids':ids,'state':'draft'})
     limitations=[str(t)[:600] for t in d.get('limitations',[])[:12]] if isinstance(d.get('limitations'),list) else []
     if removed:limitations.append(f'Исключено утверждений без достаточной формальной опоры: {removed}.')
@@ -184,6 +185,9 @@ def run_one(path):
             store.save(path,j,'interrupted',cp,'partial',partial,str(e)[:350])
         except InterruptedError:pass
         except Exception:
-            try:store.save(path,j,'interrupted',cp,'failed',error='Ошибка обработки результата; повторите исследование.')
-            except InterruptedError:pass
+            # Last resort must not fail: if the checkpoint itself cannot be saved, store an empty one.
+            for fallback in (cp,{}):
+                try:store.save(path,j,'interrupted',fallback,'failed',error='Ошибка обработки результата; повторите исследование.');break
+                except InterruptedError:break
+                except Exception:continue
     return True

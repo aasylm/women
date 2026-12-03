@@ -33,6 +33,7 @@ FTS='''
 CREATE VIRTUAL TABLE IF NOT EXISTS fragments_fts USING fts5(body, content='fragments', content_rowid='id', tokenize='unicode61');
 CREATE TRIGGER IF NOT EXISTS fragments_ai AFTER INSERT ON fragments BEGIN INSERT INTO fragments_fts(rowid, body) VALUES (new.id, new.body); END;
 CREATE TRIGGER IF NOT EXISTS fragments_ad AFTER DELETE ON fragments BEGIN INSERT INTO fragments_fts(fragments_fts, rowid, body) VALUES ('delete', old.id, old.body); END;
+CREATE TRIGGER IF NOT EXISTS fragments_au AFTER UPDATE ON fragments BEGIN INSERT INTO fragments_fts(fragments_fts, rowid, body) VALUES ('delete', old.id, old.body); INSERT INTO fragments_fts(rowid, body) VALUES (new.id, new.body); END;
 '''
 FTS_VERSION=1
 def setup(path):
@@ -80,7 +81,7 @@ def action(path,owner,jid,op,reviewer=False):
             if j['kind']=='sync':cp['done']={k:v for k,v in cp.get('done',{}).items() if v.get('status') in ('received','validated')}
             elif j['state']!='cancelled':
                 # Keep what was already investigated; redo only the synthesis.
-                cp={k:v for k,v in cp.items() if k in ('plan','scope','ledger','journal','notes','findings','investigated')}
+                cp={k:v for k,v in cp.items() if k in ('plan','question','scope','ledger','journal','notes','findings','investigated','web_calls','fetches')}
             c.execute("UPDATE jobs SET state='queued',attempts=0,error=NULL,checkpoint=?,updated=? WHERE id=?",(dump(cp),time.time(),jid))
         elif op=='approve' and reviewer and j['state']=='ready':c.execute("UPDATE jobs SET state='approved',approved_at=?,updated=? WHERE id=?",(time.time(),time.time(),jid))
         else:raise ValueError('Действие недоступно для текущего статуса.')
