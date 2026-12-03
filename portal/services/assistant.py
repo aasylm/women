@@ -82,14 +82,21 @@ def run(c,scope,q,history=(),plan=None,mode='chat',file=None,public=False,public
     if mode=='kpi':system+=' Верни только JSON объект {"goals":[{"name":"...","category":"Экономика|Управление|Образование|Здоровье|Семья|Безопасность","unit":"%","direction":"lower|higher","formula":"...","source":"...","aggregation":"ratio|sum|contribution|national|none","rationale":"..."}]} до 4 проектов. Не указывай числа целей или баз, если они не подтверждены. Не включай лишние поля. Укажи в обосновании ID источников и ограничения.'
     if mode in ('plan-draft','plan-extract'):system+=' Верни только JSON объект {"actions":[{"title":"...","owner":"...","deadline":"YYYY-MM-DD или пусто","metric":"...","unit":"...","target":null,"resources":"...","_loc":"ID источника"}]} максимум 8 строк. Для извлечения перепиши только сведения из документа, отсутствующие поля оставь пустыми, не выдумывай сроки и числа. Для проекта предлагай меры, а неизвестные значения оставляй пустыми. Не назначай орган без проверки.'
     if mode=='regional':system+=' Предложи метод регионализации, не придумывай региональные значения, объясни применимость и недостающие данные.'
-    for budget,out in [(10000,2000),(5500,1400),(2400,900)]:
+    structured=mode in ('kpi','plan-draft','plan-extract')
+    # Limit answer verbosity rather than discarding useful text. The larger output
+    # allowance includes reasoning; reduce the source budget to retain headroom.
+    if not structured:
+        system+=' Дай законченный ответ: сначала основные выводы, затем краткое обоснование и практические рекомендации. Для широкого вопроса выбери самые существенные факты. Ориентир 250–450 слов, без повторов; не откладывай главный вывод на конец.'
+    exhausted=False
+    for attempt,(budget,out) in enumerate([(8000,3000),(4500,2200),(2000,1600)]):
         selected=[];used=0
         for x in items:
             size=len(json.dumps(x,ensure_ascii=False).encode())
             if size+used<=budget:selected.append(x);used+=size
         payload={'model':GROQ_MODEL,'messages':[{'role':'system','content':system},{'role':'user','content':json.dumps({'question':q,'scope':scope,'history':[{'question':x['question'][:500],'summary':x.get('summary','')[:650]} for x in history[-3:]],'sources':selected,'note':'Выборка материалов, не вся база.'},ensure_ascii=False)}],'max_completion_tokens':out}
-        if mode in ('kpi','plan-draft','plan-extract'):payload['response_format']={'type':'json_object'}
-        if GROQ_MODEL.startswith('openai/gpt-oss'):payload['reasoning_effort']='low'
+        if structured:payload['response_format']={'type':'json_object'}
+        if public and GROQ_MODEL.startswith('openai/gpt-oss'):payload['reasoning_effort']='low'
+        if exhausted and not structured:payload['messages'][0]['content']+=' Предыдущая попытка не вместилась. Дай компактный законченный ответ до 180 слов.'
         try:r=complete(payload,protected=not public)
         except requests.RequestException:raise ValueError('Помощник временно недоступен. Вопрос сохранён в форме; повторите попытку.')
         if r.status_code==413:continue
@@ -100,9 +107,17 @@ def run(c,scope,q,history=(),plan=None,mode='chat',file=None,public=False,public
         if not r.ok:raise ValueError(f'Помощник не ответил (код {r.status_code}). Проверьте настройки выбранной модели.')
         try:choice=r.json()['choices'][0];ans=choice['message']['content']
         except (KeyError,IndexError,TypeError,ValueError):raise ValueError('Некорректный ответ ИИ. Повторите запрос.')
-        if not ans or choice.get('finish_reason')=='length':raise ValueError('Ответ не поместился в лимит. Уточните одну часть вопроса.')
-        if mode not in ('kpi','plan-draft','plan-extract'):
+        truncated=choice.get('finish_reason')=='length'
+        if not isinstance(ans,str) or not ans.strip():
+            if truncated:exhausted=True;continue
+            raise ValueError('ИИ вернул пустой ответ. Повторите запрос.')
+        if truncated and structured:
+            # Never register incomplete structured plans or KPI proposals.
+            raise ValueError('Проект ИИ не завершён в пределах лимита. Запросите меньше показателей или мероприятий; данные не сохранены.')
+        if not structured:
             allowed={x['id']:i+1 for i,x in enumerate(selected)};ans=re.sub(r'\[((?:PUB|WEB|V|D|F|S|K|P|A|G|GC|REG|CALC|BNS):[^\]\n]+)\]',lambda m:'['+str(allowed[m[1]])+']' if m[1] in allowed else '[источник не подтверждён]',ans)
+            if truncated:ans+='\n\nОтвет ограничен бюджетом модели и может быть неполным. Задайте уточняющий вопрос для продолжения.'
             if len(selected)<len(items):ans+='\n\nИспользована ограниченная выборка источников.'
         return ans,selected
+    if exhausted:raise ValueError('Модель исчерпала бюджет ответа и не вернула готовый текст. Повторите запрос позже или выберите отдельное направление анализа.')
     raise ValueError('Даже сокращённый запрос превышает лимит Groq. Попробуйте один конкретный вопрос.')

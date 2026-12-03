@@ -47,7 +47,7 @@ def test_wages_by_sex_and_recomputed_gap():
     assert value(rows, 'bns_gap', 'Алматинская', 2021) < 0
     assert value(rows, 'bns_gap_published', 'Алматинская', 2021) is None
     assert any('на 3,5% >' in n for n in result.notes)
-    assert any('Расхождений с опубликованной колонкой больше 0.15 п.п.: 0' in n for n in result.notes)
+    assert any('сверен с колонкой БНС' in n for n in result.notes)
 
 
 def test_regional_wages_annual_column_only():
@@ -86,6 +86,8 @@ def test_unemployment_by_sex_regions_only():
     ('город Астана', 'Астана'),
     ('Алматинская область', 'Алматинская'),
     ('г.Шымкент2)', 'Шымкент'),
+    ('Аtырауская', 'Атырауская'),                # Latin "t"
+    ('г. Нур-Султан', 'Астана'),                  # city name in 2019-2022 releases
     ('Семей г.а.', None),
     ('Абайский район', None),
     ('Район Бәйтерек', None),
@@ -102,6 +104,8 @@ def test_territory_names(label, expected):
     ('gap', 'Лист1', 'AR4', 'всего'),             # sub-header changed
     ('unemployment', 'Показатель', 'BV6', 140),   # percentage out of range
     ('workforce', 'Показатель', 'X2', 'человек'),  # unit changed from thousands
+    ('gap', 'Лист1', 'AR5', 400000),               # men's wage no longer matches the BNS gap column
+    ('gap', 'Лист1', 'A10', 'Неизвестная область'),  # a region label not recognised
 ])
 def test_corrupted_copies_are_not_published(ip, name, sheet, cell, bad):
     url = sources.BNS[name][1]
@@ -113,6 +117,13 @@ def test_corrupted_copies_are_not_published(ip, name, sheet, cell, bad):
         after = c.execute('SELECT COUNT(*) FROM observations').fetchone()[0]
     assert status == 'staged', detail
     assert after == before
+
+
+def test_extra_column_after_last_year_is_ignored():
+    # A numeric "for reference" column right of 2025 must not be stored as 2025.
+    rows = bns.parse('workforce', edited('workforce', 'Показатель', 'AA4', 123.0)).rows
+    assert value(rows, 'bns_workforce', 'РК', 2025) == pytest.approx(9769.536)
+    assert all(r[3] != 123.0 for r in rows)
 
 
 def test_repeat_ingest_is_idempotent(ip):

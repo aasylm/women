@@ -29,7 +29,6 @@ from openpyxl.utils import get_column_letter
 MAX_UNPACKED_BYTES = 60 * 1024 * 1024
 MAX_ROWS = 6000
 MAX_COLUMNS = 400
-MIN_REGIONS = 15
 GAP_TOLERANCE_PP = 0.15
 
 # Canonical names match the atlas map (static/atlas_geo.json).
@@ -42,7 +41,7 @@ REGIONS = (
 NATIONAL = 'РК'
 HISTORICAL_SOUTH = 'Южно-Казахстанская (до 2018)'
 
-_LATIN_LOOKALIKES = str.maketrans('aceopxyABCEHKMOPTXy', 'асеорхуАВСЕНКМОРТХу')
+_LATIN_LOOKALIKES = str.maketrans('aceopxykmtiABCEHKMOPTX', 'асеорхукмтіАВСЕНКМОРТХ')
 _ALIASES = {
     'республика казахстан': NATIONAL,
     'западно казахстанская': 'ЗКО', 'з казахстанская': 'ЗКО',
@@ -51,7 +50,7 @@ _ALIASES = {
     'южно казахстанская': HISTORICAL_SOUTH, 'ю казахстанская': HISTORICAL_SOUTH,
     'жетысу': 'Жетісу', 'улытау': 'Ұлытау', 'абайская': 'Абай',
 }
-_CITY_NAMES = {'астана': 'Астана', 'алматы': 'Алматы', 'шымкент': 'Шымкент'}
+_CITY_NAMES = {'астана': 'Астана', 'нур султан': 'Астана', 'алматы': 'Алматы', 'шымкент': 'Шымкент'}
 
 MISSING_MARKS = {'-': 'absent', '—': 'absent', '...': 'not_available', '…': 'not_available',
                  'x': 'confidential', 'х': 'confidential'}
@@ -127,7 +126,7 @@ def territory(label) -> str | None:
     name = re.sub(r'^область\s+|\s+(?:область|обл)$', '', name)
     if name in _ALIASES:
         return _ALIASES[name]
-    if name in _CITY_NAMES and name != 'алматы':
+    if name in _CITY_NAMES:
         return _CITY_NAMES[name]
     for region in REGIONS:
         if _clean(region) == name:
@@ -148,15 +147,17 @@ def _year(value) -> int | None:
 
 
 def _header(lines):
-    """Return (year row index, {column: year}) with merged year cells forward-filled."""
+    """Return (year row index, {column: year}) with merged year cells forward-filled.
+
+    A year covers the columns up to the next year; the last year covers the usual
+    block width only, so extra columns to the right are never assigned to it."""
     for index, row in enumerate(lines[:15]):
         years = {col: _year(v) for col, v in enumerate(row) if _year(v)}
         if len(set(years.values())) >= 3:
-            first = min(years)
-            filled, current = {}, None
-            for col in range(first, len(row)):
-                current = years.get(col, current)
-                filled[col] = current
+            starts = sorted(years)
+            width = min(b - a for a, b in zip(starts, starts[1:]))
+            ends = starts[1:] + [starts[-1] + width]
+            filled = {col: years[start] for start, end in zip(starts, ends) for col in range(start, end)}
             return index, filled
     raise LayoutError('Не найдена строка с годами.')
 
@@ -258,6 +259,7 @@ def _collect(lines, year_index, mapping, spec: Spec) -> Result:
     result = Result(notes=[spec.note] if spec.note else [])
     first_row: dict[str, int] = {}
     keys: dict[tuple, float] = {}
+    labels_seen: set[str] = set()
     for row_number, row in enumerate(lines[year_index + 1:], start=year_index + 2):
         label = row[0] if row else None
         if isinstance(label, str) and re.match(r'^\s*(\d\)|\*)', label):
@@ -266,6 +268,7 @@ def _collect(lines, year_index, mapping, spec: Spec) -> Result:
         name = territory(label)
         if name is None:
             continue
+        labels_seen.add(name)
         values = _row_values(row, row_number, mapping, spec, name, result.notes)
         if not values:
             continue  # empty historical duplicate row
@@ -273,15 +276,17 @@ def _collect(lines, year_index, mapping, spec: Spec) -> Result:
         # before 2018 and as a separate city after). Merge only if years do not overlap.
         for indicator, _, year, value, _, _ in values:
             if (indicator, name, year) in keys:
-                raise LayoutError(f'Территория «{name}» дважды за {year} год (строки {first_row[name]} и {row_number}).')
+                raise LayoutError(f'Территория «{name}» дважды за {year} год (строки {first_row.get(name, row_number)} и {row_number}).')
             keys[(indicator, name, year)] = value
         if name in first_row:
             result.notes.append(f'«{name}»: ряд объединён из строк {first_row[name]} и {row_number}, годы не пересекаются.')
         first_row.setdefault(name, row_number)
         result.rows.extend(values)
-    regions = {r[1] for r in result.rows if r[1] in REGIONS}
-    if len(regions) < MIN_REGIONS or NATIONAL not in {r[1] for r in result.rows}:
-        raise LayoutError(f'Распознано регионов: {len(regions)}; нужно не менее {MIN_REGIONS} и строка РК.')
+    # Every current region must be present as a row (values may be empty, e.g. Abay,
+    # Zhetysu and Ulytau before 2022). An unrecognised label must not vanish silently.
+    missing = [r for r in REGIONS + (NATIONAL,) if r not in labels_seen]
+    if missing:
+        raise LayoutError('Не найдены строки территорий: ' + ', '.join(missing) + '.')
     if 'bns_wage_m' in {r[0] for r in result.rows}:
         _add_gap(result)
     return result
@@ -292,7 +297,6 @@ def _add_gap(result: Result) -> None:
     from intelligence.analytics import gap
 
     by_key = {(r[0], r[1], r[2]): r for r in result.rows}
-    mismatches = 0
     for (indicator, name, year), male in list(by_key.items()):
         if indicator != 'bns_wage_m':
             continue
@@ -302,8 +306,10 @@ def _add_gap(result: Result) -> None:
             continue
         published = by_key.get(('bns_gap_published', name, year))
         if published and abs(published[3] - computed['gap']) > GAP_TOLERANCE_PP:
-            mismatches += 1
+            # Swapped or shifted men/women columns would invert the gap: never publish that.
+            raise LayoutError(f'Разрыв, пересчитанный из зарплат ({name}, {year}: {computed["gap"]:.2f}), '
+                              f'не совпадает с колонкой БНС ({published[3]:.2f}) в {published[5]}.')
         result.rows.append(('bns_gap', name, year, round(computed['gap'], 4), '%',
                             f'100×(1−{female[5]}/{male[5]})'))
-    result.notes.append('Разрыв = 100 × (1 − зарплата женщин / зарплата мужчин). '
-                        f'Расхождений с опубликованной колонкой больше {GAP_TOLERANCE_PP} п.п.: {mismatches}.')
+    result.notes.append('Разрыв = 100 × (1 − зарплата женщин / зарплата мужчин); '
+                        f'сверен с колонкой БНС, допуск {GAP_TOLERANCE_PP} п.п.')

@@ -56,7 +56,7 @@ def test_complete_research_mock(ip,monkeypatch):
     text=quote+' '+('Описание выборки и ограничения. '*20)
     monkeypatch.setattr(sources,'fetch',lambda u:(u,('<html><title>Источник</title><p>'+text+'</p></html>').encode(),'text/html'))
     calls=[]
-    def ask(q,web=False):
+    def ask(q,web=False,**kw):
         calls.append((q,web))
         if web:return url
         if q.startswith('Составь'):return 'План'
