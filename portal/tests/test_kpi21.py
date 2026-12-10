@@ -78,6 +78,8 @@ def test_commission_loads_from_goals_page_and_regions_cannot(env):
     assert 'Э1 · Гендерный разрыв в средней почасовой оплате труда' in page
     assert 'Загрузить как проекты целей' not in page
     assert 'Р-15 ·' in c.get('/region/Абай').text
+    regions = c.get('/regions').text
+    assert 'Р-01 ·' in regions and 'Р-04 ·' in regions and 'Р-12 ·' in regions
     assert post(c, 'scope', dict(scope='Абай')).status_code == 303
     assert post(c, 'kpi21-load').status_code != 303
 
