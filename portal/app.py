@@ -468,7 +468,10 @@ def create_app(database=None, *, test_mode=False):
         with db(path) as c:
             if isinstance(e,PermissionError):sec.audit(c,actor(r),'access','denied')
             response=render(r,c,'error','Не удалось выполнить действие',error=str(e) if not isinstance(e,sqlite3.IntegrityError) else 'Такая запись уже существует или нарушена связь данных.');response.status_code=403 if isinstance(e,PermissionError) else 400;return response
-    app=Starlette(routes=intel_routes(intel_path,ENV,actor,scope,p.NATIONAL,form)+[Route('/login',login,methods=['GET','POST']),Route('/',get),Route('/do/{op}',post,methods=['POST']),Route('/download/{kind}/{id}',download),Route('/download/{kind}',download),Mount('/static',StaticFiles(directory=ROOT/'static')),Route('/{page}/{id}',get),Route('/{page}',get)],exception_handlers={ValueError:err,PermissionError:err,sqlite3.IntegrityError:err,zipfile.BadZipFile:err})
+    def shell():
+        if not test_mode:return {}
+        with db(path) as c:return dict(test_mode=True,regions=p.regions(c))
+    app=Starlette(routes=intel_routes(intel_path,ENV,actor,scope,p.NATIONAL,form,shell)+[Route('/login',login,methods=['GET','POST']),Route('/',get),Route('/do/{op}',post,methods=['POST']),Route('/download/{kind}/{id}',download),Route('/download/{kind}',download),Mount('/static',StaticFiles(directory=ROOT/'static')),Route('/{page}/{id}',get),Route('/{page}',get)],exception_handlers={ValueError:err,PermissionError:err,sqlite3.IntegrityError:err,zipfile.BadZipFile:err})
     app.add_middleware(BaseHTTPMiddleware,dispatch=guard)
     app.add_middleware(StableSessionMiddleware,secret_key=session_key(path),force_secure=(not test_mode and os.getenv('CODESPACES','').lower()=='true') or os.getenv('PORTAL_HTTPS_ONLY')=='1')
     return app

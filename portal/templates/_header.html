@@ -26,7 +26,7 @@
   </nav>
   {% else %}
   <nav class="wrap site-nav" aria-label="Разделы рабочего кабинета">
-    {% for url, name, keys in [('/', 'Сводка', ['home']), ('/goals', 'Цели и KPI', ['goals', 'goal', 'goal-new', 'kpi-review']), ('/plans', 'Планы и результаты', ['plans', 'plan', 'action']), ('/analytics', 'Мониторинг', ['analytics', 'indicator']), ('/regions', 'Регионы', ['regions', 'region']), ('/documents', 'Документы', ['documents', 'document', 'source', 'import', 'online'])] %}
+    {% for url, name, keys in [('/', 'Сводка', ['home']), ('/goals', 'Цели и KPI', ['goals', 'goal', 'goal-new', 'kpi-review']), ('/plans', 'Планы и результаты', ['plans', 'plan', 'action']), ('/analytics', 'Мониторинг', ['analytics', 'indicator']), ('/regions', 'KPI регионов', ['regions', 'region']), ('/documents', 'Документы', ['documents', 'document', 'source', 'import', 'online'])] %}
     <a class="{{ 'selected' if page in keys }}" href="{{ url }}" {% if page in keys %}aria-current="page"{% endif %}>{{ name }}</a>
     {% endfor %}
   </nav>

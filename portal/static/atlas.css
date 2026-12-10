@@ -2,5 +2,6 @@
 /* Loading skeleton while the atlas data arrives (replaced by atlas.js render). */
 .skeleton{padding:34px 0;display:grid;gap:14px}.sk{display:block;background:linear-gradient(90deg,#e8ece6 0%,#f2f4ef 50%,#e8ece6 100%);background-size:200% 100%;border-radius:4px;animation:sk 1.3s ease-in-out infinite}.sk-eyebrow{width:180px;height:10px}.sk-title{width:min(560px,80%);height:46px}.sk-title.short{width:min(360px,55%)}.sk-row{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:14px}.sk-card{height:96px}.sk-map{height:360px;margin-top:6px}@keyframes sk{from{background-position:100% 0}to{background-position:-100% 0}}
 #app:focus{outline:none}
+.crosslink{display:block;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;font-weight:700}
 /* Researcher result: plain-language summary first, then details. */
 .summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 32px;margin:18px 0 8px;padding:20px 22px;background:#eef4f1;border-left:4px solid var(--teal)}.summary h3{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--teal);margin-top:6px}.summary p{margin:4px 0 10px;font-size:15px}.journal{padding-left:20px;font-size:13px}.journal li{margin:8px 0}@media(max-width:560px){.summary{grid-template-columns:1fr}}
