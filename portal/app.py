@@ -16,7 +16,7 @@ from markupsafe import Markup,escape
 import re
 from config import ROOT,DB_PATH
 from models import db,rows,one
-from services import portal as p,assistant as ai,security as sec,public_sources as online
+from services import portal as p,assistant as ai,security as sec,public_sources as online,kpi21
 from services.demo_service import content
 from services.analytics_service import dashboard
 ENV=Environment(loader=FileSystemLoader(ROOT/'templates'),autoescape=select_autoescape(['html']))
@@ -237,7 +237,7 @@ def create_app(database=None, *, test_mode=False):
                 territory=str(id)
                 if territory not in p.regions(c):raise ValueError('Регион не найден.')
                 row=next(x for x in p.region_table(c)['rows'] if x['cells'][0]==territory);goals=[g for g in goal_list(c,r) if g['territory']==territory];plans=[x for x in vis(c,'p_plans',r) if x['territory']==territory];return render(r,c,page,territory,row=row,headers=p.region_table(c)['headers'],goals=goals,plans=plans,territory=territory)
-            if page=='goals':return render(r,c,page,'Цели и показатели',goals=goal_list(c,r),catalog=content(c,'kpi')['01_Национальные'],proposal=content(c,'kpi')['04_Регионы'])
+            if page=='goals':return render(r,c,page,'Цели и показатели',goals=goal_list(c,r),catalog=content(c,'kpi')['01_Национальные'],proposal=content(c,'kpi')['04_Регионы'],kpi21=kpi21.status(c) if s==p.NATIONAL else None)
             if page=='goal-new':
                 if s!=p.NATIONAL:raise PermissionError('Проекты регистрирует Национальная комиссия.')
                 parent=one(c,'SELECT * FROM p_goals WHERE id=?',(r.query_params.get('parent',''),));ind=one(c,'SELECT * FROM indicators WHERE id=?',(r.query_params.get('indicator',''),));territory=r.query_params.get('territory',p.NATIONAL);draft={};edit=None;regional_base=None
@@ -291,6 +291,9 @@ def create_app(database=None, *, test_mode=False):
                 if t not in [p.NATIONAL]+p.regions(c):raise ValueError('Выберите кабинет.')
                 r.session['scope']=t;return redirect('/')
             if op=='goal-create':dest='/goal/'+str(p.goal_create(c,s,f,int(f['edit']) if f.get('edit') else None))
+            elif op=='kpi21-load':
+                if s!=p.NATIONAL:raise PermissionError('Проекты целей загружает Национальная комиссия.')
+                res=kpi21.load(c);dest='/goals';message=f'Загружено проектов целей: {res["created"]}. Уже были в портале: {res["skipped"]}. Каждую цель регистрируют отдельно, после проверки базы и целевого значения.'
             elif op=='goal-activate':p.activate_goal(c,s,int(f['id']),f.get('basis'));dest='/goal/'+f['id']
             elif op=='goal-observe':p.observe(c,s,int(f['id']),f);dest='/goal/'+f['id']
             elif op=='goal-archive':
