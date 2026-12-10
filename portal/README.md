@@ -16,7 +16,7 @@ python start.py
 
 Команда `manage_users.py` предложит задать пароль от 12 символов и повторить его. Для регионального аккаунта: `python manage_users.py regions`, затем `python manage_users.py add abay Абай`. Ввод пароля в терминале не отображается — это нормально. Не используйте реальные служебные данные в этой MVP-сборке.
 
-`start.py` запускает веб-сервер и отдельный worker. В Codespaces откройте вкладку **Ports**, порт **5000**, затем **Open in Browser**. Оставьте порт приватным. Локально откройте `http://127.0.0.1:5000`. После входа нажмите **Аналитический атлас** в меню (или перейдите на `/atlas`). Старый рабочий кабинет доступен по `/`.
+`start.py` запускает веб-сервер и отдельный worker. В Codespaces откройте вкладку **Ports**, порт **5000**, затем **Open in Browser**. Оставьте порт приватным. Локально откройте `http://127.0.0.1:5000`. После входа открывается **Аналитика** (атлас, `/atlas`). Переключатель в шапке ведёт в **Рабочий кабинет** (`/`: цели, планы, мониторинг, документы) и к **Помощнику**. Шапка, меню и стиль у всех страниц общие.
 
 ### Groq и автоматизация
 
@@ -93,6 +93,6 @@ python -m intelligence.evaluate --only gap_vs_target
 
 ## Структура
 
-`app.py`, `services/`, `templates/portal.html` — существующий рабочий кабинет; `intelligence/` — БД, очередь, worker, источники, ИИ-исследователь и API (`bns.py` — разбор таблиц БНС, `data.py` — данные для инструментов, `tools.py` — инструменты, `researcher.py` — цикл исследователя, `llm.py` — вызовы Groq с лимитами, `evaluate.py` и `golden.json` — оценка качества); `templates/atlas.html`, `static/atlas.css`, `static/atlas.js`, `static/atlas_geo.json` — новый атлас; `data/demo/` — только проектный корпус; `start.py` — единый запуск.
+`app.py`, `services/`, `templates/portal.html` — существующий рабочий кабинет; `intelligence/` — БД, очередь, worker, источники, ИИ-исследователь и API (`bns.py` — разбор таблиц БНС, `data.py` — данные для инструментов, `tools.py` — инструменты, `researcher.py` — цикл исследователя, `llm.py` — вызовы Groq с лимитами, `evaluate.py` и `golden.json` — оценка качества); `templates/atlas.html`, `static/atlas.css`, `static/atlas.js`, `static/atlas_geo.json` — атлас; `templates/_header.html`, `templates/_footer.html`, `static/design.css` — общие шапка, подвал и дизайн-система (цвета, шрифты, кнопки) для атласа и кабинета; `static/portal.css` — компоненты кабинета; `data/demo/` — только проектный корпус; `start.py` — единый запуск.
 
 Границы карты: упрощённые геометрии из согласованного прототипа, источник https://github.com/galymorg/new_qazaqstan_GeoJSON . До официальной публикации проверить лицензию, границы и актуальность геометрии.

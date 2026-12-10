@@ -167,7 +167,8 @@ def create_app(database=None, *, test_mode=False):
                 return HTMLResponse(ENV.get_template('login.html').render(csrf=token,error=error),status_code=400)
             with db(path) as c:u=sec.authenticate(c,str(f.get('username',''))[:64],str(f.get('password','')))
             if u:
-                r.session.clear();r.session.update(user=u['username'],generation=u['generation'],csrf=secrets.token_urlsafe(24));return redirect('/')
+                # Land on the analytics overview (atlas): the portal's front page.
+                r.session.clear();r.session.update(user=u['username'],generation=u['generation'],csrf=secrets.token_urlsafe(24));return redirect('/atlas')
             error='Неверные данные для входа или временная блокировка. Проверьте логин и пароль.'
         else:error=''
         token=r.session.setdefault('csrf',secrets.token_urlsafe(24))
@@ -222,9 +223,9 @@ def create_app(database=None, *, test_mode=False):
             if page=='home':
                 plans=[x for x in vis(c,'p_plans',r) if x['status']=='active' and (s==p.NATIONAL or x['territory']==s)]
                 sums=[p.plan_summary(c,x['id']) for x in plans]; g=goal_list(c,r);local=next((x for x in p.region_table(c)['rows'] if x['cells'][0]==s),None)
-                wage=next(x for x in dashboard(c) if x['id']=='monthly_gap');return render(r,c,page,'Обзор',plans=plans,counts={k:sum(x[k] for x in sums) for k in ('total','done','late')},goals=g,wage=wage,local=local,gggi=rows(c,'SELECT * FROM gggi_overall ORDER BY year DESC LIMIT 1')[0])
+                wage=next(x for x in dashboard(c) if x['id']=='monthly_gap');return render(r,c,page,'Сводка',plans=plans,counts={k:sum(x[k] for x in sums) for k in ('total','done','late')},goals=g,wage=wage,local=local,gggi=rows(c,'SELECT * FROM gggi_overall ORDER BY year DESC LIMIT 1')[0])
             if page=='analytics':
-                cat=r.query_params.get('category','');items=[x for x in dashboard(c) if not cat or x['category']==cat];return render(r,c,page,'Аналитика',items=items,category=cat,official=official(r),uploaded=[x for x in rows(c,'SELECT s.*,i.name,i.unit FROM p_stats s JOIN indicators i ON i.id=s.indicator ORDER BY year DESC') if x['territory']==s],indices=content(c,'indices'),gggi=rows(c,'SELECT * FROM gggi_overall ORDER BY year'),registry=content(c,'registry'))
+                cat=r.query_params.get('category','');items=[x for x in dashboard(c) if not cat or x['category']==cat];return render(r,c,page,'Мониторинг',items=items,category=cat,official=official(r),uploaded=[x for x in rows(c,'SELECT s.*,i.name,i.unit FROM p_stats s JOIN indicators i ON i.id=s.indicator ORDER BY year DESC') if x['territory']==s],indices=content(c,'indices'),gggi=rows(c,'SELECT * FROM gggi_overall ORDER BY year'),registry=content(c,'registry'))
             if page=='indicator':
                 iid=str(id); item=next((x for x in dashboard(c) if x['id']==iid),None)
                 if not item:raise ValueError('Показатель не найден.')

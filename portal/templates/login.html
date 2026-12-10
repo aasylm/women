@@ -1,1 +1,17 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход — портал мониторинга</title><link rel="stylesheet" href="/static/portal.css?v=6.2"></head><body><header><div class="mast"><div class="identity"><div><div class="country">РЕСПУБЛИКА КАЗАХСТАН</div><div class="brand">Семейная и гендерная политика</div><div class="subbrand">Портал мониторинга и аналитики · V5.1</div></div></div></div></header><main style="max-width:520px;margin:50px auto"><section class="panel"><h1>Вход в рабочий кабинет</h1><p>Войдите под учётной записью вашей комиссии.</p>{% if error %}<p class="notice warn">{{error}}</p>{% endif %}<form action="/login" method="post"><input type="hidden" name="csrf" value="{{csrf}}"><label>Логин<input name="username" autocomplete="username" required maxlength="64"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="200"></label><button>Войти</button></form><p class="muted">Учебная среда. Не загружайте реальные служебные или персональные сведения. Учётные записи создаёт оператор в терминале.</p></section></main></body></html>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход — Семья и общество</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/design.css?v=7.0"><link rel="stylesheet" href="/static/portal.css?v=7.0"></head><body>
+<div class="login">
+  <aside class="login-art">
+    <span class="site-brand"><span class="site-mark" aria-hidden="true">Қ</span><span><strong>Семья и общество</strong><small>КАЗАХСТАН · ПОРТАЛ НАЦИОНАЛЬНОЙ КОМИССИИ</small></span></span>
+    <div><div class="eyebrow" style="color:#dca15a">Аналитика и рабочий кабинет</div><h1>От карты — к доказательствам и решениям</h1><p>Региональные различия, динамика показателей, исследования ИИ, цели KPI и исполнение планов — в одном портале.</p></div>
+    <small style="color:#a9c1bb;position:relative;z-index:1">Учебная среда · только открытые и синтетические данные</small>
+  </aside>
+  <main class="login-form" id="main">
+    <section>
+      <h2>Вход</h2><p class="muted">Войдите под учётной записью вашей комиссии.</p>
+      {% if error %}<p class="notice warn" role="alert">{{error}}</p>{% endif %}
+      <form action="/login" method="post"><input type="hidden" name="csrf" value="{{csrf}}"><label>Логин<input name="username" autocomplete="username" required maxlength="64"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="200"></label><button>Войти</button></form>
+      <p class="muted">Не загружайте реальные служебные или персональные сведения. Учётные записи создаёт оператор портала.</p>
+    </section>
+  </main>
+</div>
+</body></html>

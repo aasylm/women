@@ -8,7 +8,8 @@ from intelligence import store,sources,analytics
 def build(path,env,actor,scope,national,form):
     async def atlas(r):
         import secrets
-        return HTMLResponse(env.get_template('atlas.html').render(csrf=r.session.setdefault('csrf',secrets.token_urlsafe(24)),username=actor(r),national=scope(r)==national,connected=bool(os.getenv('GROQ_API_KEY')) and os.getenv('PUBLIC_AI_ENABLED','1')=='1'))
+        # Same header as the cabinet: workspace, user and logout come from the shared partial.
+        return HTMLResponse(env.get_template('atlas.html').render(csrf=r.session.setdefault('csrf',secrets.token_urlsafe(24)),username=actor(r),scope=scope(r),national=national,page='atlas',connected=bool(os.getenv('GROQ_API_KEY')) and os.getenv('PUBLIC_AI_ENABLED','1')=='1'))
     def snapshot_data():
         with store.connect(path) as c:
             obs=[dict(x) for x in c.execute("SELECT o.*,r.url,r.acquired FROM observations o JOIN releases r ON r.id=o.release_id WHERE r.id IN (SELECT MAX(id) FROM releases WHERE status='validated' GROUP BY dataset) ORDER BY o.year,o.territory")]

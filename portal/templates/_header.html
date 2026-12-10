@@ -1,0 +1,34 @@
+{# Shared site header for the atlas (space='analytics') and the cabinet (space='cabinet').
+   Context: space, page, scope, national, username, csrf; optional: test_mode, regions. #}
+{% set is_national = scope == national %}
+<a class="skip" href="#{{ main_id|default('main') }}">Перейти к содержанию</a>
+<header class="site-header">
+  <div class="wrap site-top">
+    <a class="site-brand" href="/atlas" aria-label="Семья и общество — на главную"><span class="site-mark" aria-hidden="true">Қ</span><span><strong>Семья и общество</strong><small>КАЗАХСТАН · ПОРТАЛ НАЦИОНАЛЬНОЙ КОМИССИИ</small></span></a>
+    <nav class="site-spaces" aria-label="Разделы портала">
+      <a href="/atlas" class="{{ 'on' if space == 'analytics' }}" {% if space == 'analytics' %}aria-current="true"{% endif %}>Аналитика</a>
+      <a href="/" class="{{ 'on' if space == 'cabinet' and page != 'assistant' }}" {% if space == 'cabinet' and page != 'assistant' %}aria-current="true"{% endif %}>Рабочий кабинет</a>
+      <a href="/assistant" class="{{ 'on' if page == 'assistant' }}" {% if page == 'assistant' %}aria-current="page"{% endif %}>Помощник</a>
+    </nav>
+    <div class="site-user">
+      <span class="env-badge" title="Только открытые и учебные данные">Учебная среда</span>
+      {% if test_mode and regions %}
+      <form action="/do/scope" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="sr" for="scope-select">Рабочее пространство</label><select id="scope-select" name="scope" data-autosubmit="1"><option value="{{ national }}" {% if is_national %}selected{% endif %}>Национальная комиссия</option>{% for reg in regions %}<option value="{{ reg }}" {% if reg == scope %}selected{% endif %}>{{ reg }}</option>{% endfor %}</select><noscript><button class="logout">Перейти</button></noscript></form>
+      {% else %}
+      <span class="workspace"><strong>{{ 'Национальная комиссия' if is_national else scope }}</strong><span>{{ username }}</span></span>
+      <form action="/do/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="logout" type="submit">Выйти</button></form>
+      {% endif %}
+    </div>
+  </div>
+  {% if space == 'analytics' %}
+  <nav class="wrap site-nav nav" aria-label="Разделы аналитики">
+    <a href="#overview">Обзор</a><a href="#regions">Регионы</a><a href="#themes">Показатели</a><a href="#world">Казахстан в мире</a><a href="#research">Исследования</a><a href="#library">Библиотека</a><a href="#sources">Источники</a>
+  </nav>
+  {% else %}
+  <nav class="wrap site-nav" aria-label="Разделы рабочего кабинета">
+    {% for url, name, keys in [('/', 'Сводка', ['home']), ('/goals', 'Цели и KPI', ['goals', 'goal', 'goal-new', 'kpi-review']), ('/plans', 'Планы и результаты', ['plans', 'plan', 'action']), ('/analytics', 'Мониторинг', ['analytics', 'indicator']), ('/regions', 'Регионы', ['regions', 'region']), ('/documents', 'Документы', ['documents', 'document', 'source', 'import', 'online'])] %}
+    <a class="{{ 'selected' if page in keys }}" href="{{ url }}" {% if page in keys %}aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+</header>

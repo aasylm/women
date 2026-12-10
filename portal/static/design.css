@@ -1,0 +1,97 @@
+/* Shared design system: one visual language for the atlas and the cabinet.
+   Direction: light editorial atlas — paper background, serif headlines,
+   deep teal ink, warm data accents. Loaded before page-specific styles. */
+:root{
+  --ink:#243b3e;--navy:#173f46;--teal:#247b7a;--teal-dark:#1a5f63;--muted:#5d7272;
+  --paper:#f7f7f2;--soft:#eef2ed;--line:#dbe1dc;--line-strong:#c4d0ca;--white:#fff;
+  --accent:#9e5647;--gold:#c29b63;--good:#2f6b4f;--good-bg:#e6f0ea;--bad:#9e3d32;--bad-bg:#f6e7e3;
+  --warn:#6c5740;--warn-bg:#f8f1e3;
+  --serif:Georgia,'Times New Roman',serif;--sans:Arial,'DejaVu Sans',sans-serif;
+  --radius:4px;--shadow:0 12px 30px #183c3e0d;--shadow-hover:0 14px 34px #183c3e1a;
+  --wrap:1450px;--gutter:42px;--fast:150ms;--ease:cubic-bezier(.16,1,.3,1)
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--teal);text-decoration:none}
+a:hover{text-decoration:underline}
+button,input,textarea,select{font:inherit}
+button,select{cursor:pointer}
+:focus-visible{outline:3px solid #408e91;outline-offset:3px}
+h1,h2,h3,p{margin:0}
+h1,h2{font-family:var(--serif);font-weight:normal;letter-spacing:-.03em;color:var(--navy)}
+h1{font-size:clamp(30px,3.4vw,50px);line-height:1.08}
+h2{font-size:clamp(22px,2vw,30px);line-height:1.18}
+h3{font-size:16px;line-height:1.35;color:var(--ink)}
+p{margin:.6em 0}
+.wrap{max-width:var(--wrap);padding:0 var(--gutter);margin:auto}
+.muted{color:var(--muted);font-size:13px}
+.eyebrow{font-size:10px;letter-spacing:1.7px;color:var(--teal);text-transform:uppercase;font-weight:700;margin-bottom:9px}
+.sr,.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-60px;background:var(--navy);color:#fff;padding:10px 14px;z-index:20;border-radius:var(--radius)}
+.skip:focus{top:12px}
+
+/* ---- Site header: brand, spaces, workspace, sections ---- */
+.site-header{background:var(--white);border-bottom:1px solid var(--line);position:relative;z-index:5}
+.site-top{display:flex;align-items:center;gap:28px;padding-top:16px;padding-bottom:16px}
+.site-brand{display:flex;align-items:center;gap:12px;color:var(--navy);flex:none}
+.site-brand:hover{text-decoration:none}
+.site-mark{display:grid;place-items:center;width:42px;height:42px;background:var(--navy);color:#fff;border-radius:50%;font:27px var(--serif);flex:none;transition:transform var(--fast) var(--ease)}
+.site-brand:hover .site-mark{transform:rotate(-8deg)}
+.site-brand strong{font:22px/1.1 var(--serif);display:block;letter-spacing:-.02em}
+.site-brand small{display:block;font-size:9px;letter-spacing:1.6px;font-weight:700;color:var(--muted);margin-top:3px}
+.site-spaces{display:flex;gap:4px;background:var(--soft);border-radius:999px;padding:4px}
+.site-spaces a{color:var(--ink);font-size:13px;font-weight:600;padding:8px 16px;border-radius:999px;white-space:nowrap;transition:background var(--fast),color var(--fast)}
+.site-spaces a:hover{background:#dde6e0;text-decoration:none}
+.site-spaces a.on{background:var(--navy);color:#fff}
+.site-user{margin-left:auto;display:flex;align-items:center;gap:14px;font-size:13px;color:var(--muted);min-width:0}
+.site-user form{margin:0;display:flex;align-items:center;gap:10px}
+.site-user label{margin:0;font-weight:400;font-size:12px;color:var(--muted)}
+.site-user select{width:auto;min-width:200px;margin:0;padding:7px 10px;font-size:13px}
+.workspace{display:flex;flex-direction:column;line-height:1.25;text-align:right;min-width:0}
+.workspace strong{color:var(--navy);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace span{font-size:11px}
+.env-badge{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;font-weight:700;color:var(--warn);background:var(--warn-bg);border:1px solid #ead9bd;padding:4px 8px;border-radius:999px;white-space:nowrap}
+.site-nav{display:flex;gap:28px;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+.site-nav::-webkit-scrollbar{display:none}
+.site-nav a{font-size:13px;color:var(--ink);padding:13px 0 12px;border-bottom:3px solid transparent;transition:border-color var(--fast),color var(--fast)}
+.site-nav a:hover{color:var(--teal);text-decoration:none;border-bottom-color:var(--line-strong)}
+.site-nav a.active,.site-nav a.selected{border-bottom-color:var(--teal);font-weight:700;color:var(--navy)}
+
+/* ---- Buttons (.btn everywhere; bare <button> is styled per page) ---- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--navy);color:#fff;background:var(--navy);border-radius:var(--radius);padding:10px 16px;font:600 13px/1.35 var(--sans);text-decoration:none;cursor:pointer;transition:background var(--fast),border-color var(--fast),color var(--fast),transform var(--fast)}
+.btn:hover{background:#286267;border-color:#286267;text-decoration:none;color:#fff}
+.btn:active{transform:translateY(1px)}
+.btn.outline{background:var(--white);color:var(--navy);border-color:var(--navy)}
+.btn.outline:hover{background:var(--soft);color:var(--navy)}
+.btn:disabled,.btn[aria-disabled=true]{opacity:.55;cursor:progress;transform:none}
+.site-user .logout{background:none;border:1px solid var(--line-strong);color:var(--navy);border-radius:var(--radius);padding:6px 12px;font:600 12px/1.3 var(--sans)}
+.site-user .logout:hover{background:var(--soft);border-color:var(--navy)}
+.linkbutton{background:none;border:0;color:var(--teal);padding:0;font-weight:600}
+.linkbutton:hover{background:none;text-decoration:underline}
+
+/* ---- Notices and states ---- */
+.notice{border-left:3px solid var(--good);padding:11px 16px;background:var(--good-bg);color:#24533d;font-size:14px;margin:0 0 20px;border-radius:0 var(--radius) var(--radius) 0}
+.notice.warn{border-color:var(--gold);background:var(--warn-bg);color:var(--warn)}
+.badge,.state{font-size:11px;padding:4px 8px;border-radius:999px;background:var(--soft);color:#375b58;white-space:nowrap;display:inline-block;font-weight:600;letter-spacing:.2px}
+.state.active{background:var(--good-bg);color:var(--good)}
+.state.draft{background:var(--warn-bg);color:var(--warn)}
+.state.archive{color:var(--muted)}
+.good{color:var(--good)}.bad,.error{color:var(--bad)}
+
+/* ---- Toast for flash messages ---- */
+.toast{position:fixed;right:24px;bottom:24px;z-index:30;max-width:420px;background:var(--navy);color:#fff;padding:14px 44px 14px 18px;border-radius:var(--radius);box-shadow:0 14px 40px #0d2a2e40;font-size:14px;animation:toast-in .35s var(--ease)}
+.toast.warn{background:#5b4630}
+.toast button{position:absolute;right:6px;top:6px;background:none;border:0;color:#fff;font-size:20px;padding:4px 8px;line-height:1}
+.toast button:hover{background:#ffffff1a}
+.toast.hide{opacity:0;transform:translateY(10px);transition:opacity .3s,transform .3s}
+@keyframes toast-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+
+/* ---- Footer ---- */
+.site-footer{margin-top:56px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+.site-footer .wrap{display:flex;justify-content:space-between;gap:20px;padding-top:22px;padding-bottom:28px;flex-wrap:wrap}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (max-width:1100px){.site-top{flex-wrap:wrap;gap:12px 20px}.site-spaces{order:3;width:100%;display:grid;grid-template-columns:repeat(3,1fr)}.site-spaces a{text-align:center;padding:8px 6px}.site-user{margin-left:auto}}
+@media (max-width:980px){:root{--gutter:22px}}
+@media (max-width:560px){:root{--gutter:14px}.site-top{padding-top:12px;padding-bottom:12px}.env-badge{display:none}.site-spaces a{font-size:12px}.site-brand small{display:none}.site-brand strong{font-size:19px}.site-brand small{letter-spacing:1.1px}.site-mark{width:36px;height:36px;font-size:23px}.workspace{display:none}.site-nav{gap:20px}.site-user select{min-width:0;max-width:150px}.toast{left:12px;right:12px;bottom:12px}}
