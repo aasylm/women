@@ -42,6 +42,11 @@ def answer_markup(value):
 ENV.filters['source_text']=readable_source
 ENV.filters['answer_markup']=answer_markup
 TODAY=lambda:datetime.date.today().isoformat()
+# Guest view (PORTAL_GUEST_VIEW=1): open by link without a password, read-only.
+# The name is Cyrillic, so it can never match a real login created by manage_users.
+GUEST_NAME='Гость'
+GUEST_DENIED='Режим просмотра: изменения не сохраняются. Чтобы работать с данными, войдите под своей учётной записью.'
+ENV.globals['guest_name']=GUEST_NAME
 STATUS={'draft':'Проект','active':'Действует','archive':'Архив'}
 
 def session_key(path):
@@ -130,6 +135,7 @@ class StableSessionMiddleware:
 
 def create_app(database=None, *, test_mode=False):
     path=Path(database or DB_PATH)
+    guest_view=not test_mode and os.getenv('PORTAL_GUEST_VIEW')=='1'
     with db(path) as c:p.setup(c);sec.setup(c)
     from intelligence import store as intel_store
     from intelligence.routes import build as intel_routes
@@ -186,7 +192,11 @@ def create_app(database=None, *, test_mode=False):
                 response=redirect('/') if r.url.path=='/login' else await call_next(r)
             else:
                 if r.session.get('user'):r.session.clear()
-                response=await call_next(r) if r.url.path=='/login' else redirect('/login')
+                if guest_view and r.url.path!='/login':
+                    # Read-only national view; every change is refused in form().
+                    r.state.user=dict(username=GUEST_NAME,territory=p.NATIONAL,enabled=1,generation='');r.state.guest=True
+                    response=await call_next(r)
+                else:response=await call_next(r) if r.url.path=='/login' else redirect('/login')
         response.headers['Cache-Control']='no-store'
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='no-referrer'
@@ -204,6 +214,7 @@ def create_app(database=None, *, test_mode=False):
         for g in out:g['latest']=p.latest(c,g['id']);g['deviation']=None if not g['latest'] or g['target'] is None else round(g['latest']['value']-g['target'],4)
         return out
     async def form(r):
+        if getattr(r.state,'guest',False):raise PermissionError(GUEST_DENIED)
         f=await r.form(max_files=2,max_fields=1200,max_part_size=21*1024*1024)
         if not secrets.compare_digest(str(f.get('csrf','')).encode(),str(r.session.get('csrf','!')).encode()):raise PermissionError('Форма устарела или сессия изменилась. Откройте нужный раздел заново и повторите действие.')
         return f

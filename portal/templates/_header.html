@@ -14,6 +14,9 @@
       <span class="env-badge" title="Только открытые и учебные данные">Учебная среда</span>
       {% if test_mode and regions %}
       <form action="/do/scope" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="sr" for="scope-select">Рабочее пространство</label><select id="scope-select" name="scope" data-autosubmit="1"><option value="{{ national }}" {% if is_national %}selected{% endif %}>Национальная комиссия</option>{% for reg in regions %}<option value="{{ reg }}" {% if reg == scope %}selected{% endif %}>{{ reg }}</option>{% endfor %}</select><noscript><button class="logout">Перейти</button></noscript></form>
+      {% elif username == guest_name %}
+      <span class="workspace"><strong>Национальная комиссия</strong><span>Просмотр без входа</span></span>
+      <a class="logout" href="/login">Войти</a>
       {% else %}
       <span class="workspace"><strong>{{ 'Национальная комиссия' if is_national else scope }}</strong><span>{{ username }}</span></span>
       <form action="/do/logout" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="logout" type="submit">Выйти</button></form>
